@@ -11,6 +11,62 @@ export type BookingStatus =
 
 export type BookingType = 'INSTANT' | 'SCHEDULED';
 
+export type ServiceFormat =
+  | 'ONE_TIME'
+  | 'HOURLY'
+  | 'SESSION'
+  | 'DAILY'
+  | 'MULTIPLE_VISITS'
+  | 'WEEKLY'
+  | 'MONTHLY';
+
+export type BookingVisitStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+
+export interface BookingVisit {
+  id: string;
+  bookingId: string;
+  sequence: number;
+  scheduledDate: string;
+  durationMinutes: number;
+  status: BookingVisitStatus;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  cancelledAt?: string | null;
+  cancellationReason?: string | null;
+}
+
+export interface CreateBookingVisitInput {
+  scheduledDate: string;
+  durationMinutes: number;
+}
+
+export interface CreateBookingScheduleInput {
+  startDate: string;
+  visitTime: string;
+  timeZone: string;
+  durationMinutes: number;
+  weekday?: number;
+  dayOfMonth?: number;
+  endDate?: string;
+  occurrenceCount?: number;
+}
+
+export interface CreateBookingRequest {
+  requestId?: string;
+  workerId: string;
+  bookingType: BookingType;
+  subCategoryId: string;
+  address: string;
+  city: string;
+  servicePrice: number;
+  notes?: string;
+  serviceFormat: ServiceFormat;
+  scheduledDate?: string;
+  durationMinutes?: number;
+  visits?: CreateBookingVisitInput[];
+  schedule?: CreateBookingScheduleInput;
+}
+
 export type PaymentStatus = 'PENDING' | 'PAID';
 
 export type ComplaintStatus = 'OPEN' | 'RESOLVED' | 'REJECTED';
@@ -42,6 +98,11 @@ export type EducationLevel =
   | 'ON_CALL'
   | 'INTERNSHIP';
 
+export type BusinessModel =
+  | 'REGULAR_EMPLOYMENT'
+  | 'GIG_WORK'
+  | 'BULK_MANPOWER';
+
 export type WorkMode = 'ON_SITE' | 'REMOTE';
 
 export type WorkGeography = 'DOMESTIC' | 'INTERNATIONAL';
@@ -54,6 +115,7 @@ export interface SubCategory {
   id: string;
   name: string;
   slug: string;
+  isVisible?: boolean;
   categoryId: string;
   category?: Category;
 }
@@ -63,6 +125,7 @@ export interface Category {
   name: string;
   slug: string;
   sequence?: number;
+  isVisible?: boolean;
   subCategories: SubCategory[];
 }
 
@@ -184,12 +247,14 @@ export interface PublicWorkerSkill {
     id: string;
     name: string;
     slug: string;
+    isVisible?: boolean;
     categoryId: string;
     category?: {
       id: string;
       name: string;
       slug: string;
       sequence?: number;
+      isVisible?: boolean;
     };
   };
 }
@@ -244,16 +309,20 @@ export interface Booking {
   customerId: string;
   workerId: string;
   bookingType: BookingType;
+  serviceFormat?: ServiceFormat;
   subCategoryId: string;
   subCategory?: SubCategory;
   address: string;
   city: string;
-  scheduledDate?: string;
+  scheduledDate: string;
   durationMinutes: number;
-  servicePrice: number;
+  servicePrice: number | null;
   notes?: string;
   status: BookingStatus;
+  businessModel: BusinessModel;
   paymentStatus: PaymentStatus;
+  isPaidByCustomer?: boolean;
+  visits?: BookingVisit[];
   cancelledAt?: string | null;
   cancellationReason?: string | null;
   cancelledBy?: Role | null;
@@ -390,6 +459,7 @@ export interface RequirementReplacementRequest {
 }
 
 export interface CreateRequirementPayload {
+  businessModel: BusinessModel;
   categoryId: string;
   subCategoryId: string;
   city: string;
@@ -440,12 +510,15 @@ export interface WorkerRequirementOffer {
   id: string;
   requirementId: string;
   status: RequirementCandidateStatus;
+  matchScore?: number | null;
+  matchReason?: string | null;
   offeredAt?: string | null;
   acceptedAt?: string | null;
   assignedAt?: string | null;
   rejectedAt?: string | null;
   createdAt?: string;
   isReplaced?: boolean;
+  companyName?: string | null;
   replacementRequest?: {
     id: string;
     reason: string;
@@ -453,10 +526,12 @@ export interface WorkerRequirementOffer {
   } | null;
   requirement: {
     id: string;
+    businessModel: BusinessModel;
     source: RequirementSource;
     status: RequirementStatus;
     city: string;
     state?: string | null;
+    address?: string | null;
     shiftTiming?: ShiftTiming | null;
     salaryBudget?: number | null;
     minExperience: number;
@@ -499,6 +574,7 @@ export interface WorkerRequirementOfferActionResult {
 
 export interface Requirement {
   id: string;
+  businessModel: BusinessModel;
   createdById: string;
 
   categoryId: string;
@@ -543,6 +619,7 @@ export interface Requirement {
 
 export interface CrmRequirementListItem {
   id: string;
+  businessModel: BusinessModel;
 
   city: string;
   state?: string | null;
@@ -650,6 +727,7 @@ export interface CrmOverviewAttention {
 
 export interface CrmRecentRequirement {
   id: string;
+  businessModel: BusinessModel;
 
   city: string;
   state?: string | null;

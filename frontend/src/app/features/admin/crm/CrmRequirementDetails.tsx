@@ -34,6 +34,7 @@ import type {
   RequirementStatus,
   ShiftTiming,
 } from '../../../types';
+import { formatWorkerLocations } from '../../../utils/workerLocations';
 
 import {
   AlertCircle,
@@ -733,6 +734,10 @@ export default function CrmRequirementDetails() {
                     'Requirement'}
                 </h1>
 
+                {requirement.businessModel === 'BULK_MANPOWER' && (
+                  <Badge variant="outline">Bulk Manpower</Badge>
+                )}
+
                 <RequirementStatusBadge
                   status={
                     requirement.status
@@ -1207,12 +1212,9 @@ export default function CrmRequirementDetails() {
                                 experience
                               </span>
 
-                              {worker?.city && (
+                              {worker && formatWorkerLocations(worker) && (
                                 <span>
-                                  {worker.city}
-                                  {worker.state
-                                    ? `, ${worker.state}`
-                                    : ''}
+                                  {formatWorkerLocations(worker)}
                                 </span>
                               )}
 

@@ -4,7 +4,11 @@ import CustomerLayout from '../../layouts/CustomerLayout';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { Badge } from '../../components/ui/badge';
-import { workerService, reviewService } from '../../services/api';
+import {
+  workerService, reviewService, categoryService, getCustomerVisibleSubCategoryIds, isCustomerVisibleSubCategory,
+} from '../../services/api';
+import type { Category } from '../../types';
+import { formatWorkerLocations } from '../../utils/workerLocations';
 import {
   Star,
   MapPin,
@@ -21,6 +25,7 @@ import {
   Award,
   Navigation,
   ClipboardList,
+  CalendarClock,
 } from 'lucide-react';
 
 // ── Small helper components ───────────────────────────────────────────────────
@@ -90,6 +95,11 @@ export default function WorkerDetailsPage() {
     retry: false,
   });
 
+  const categoriesQuery = useQuery<Category[]>({
+    queryKey: ['categories', 'visible', 'sequence'],
+    queryFn: () => categoryService.getVisible('sequence'),
+  });
+
   const { data: reviewsData } = useQuery({
     queryKey: ['worker-reviews', id],
     queryFn: () => reviewService.getWorkerReviews(id!),
@@ -100,7 +110,7 @@ export default function WorkerDetailsPage() {
     ? reviewsData
     : reviewsData?.data || [];
 
-  if (isLoading) {
+  if (isLoading || (!!worker && categoriesQuery.isLoading)) {
     return (
       <CustomerLayout>
         <div className="text-center py-12 text-neutral-500">Loading worker details…</div>
@@ -127,10 +137,15 @@ export default function WorkerDetailsPage() {
   }
 
   const workerName = worker.user?.name;
+  const visibleSubCategoryIds = getCustomerVisibleSubCategoryIds(categoriesQuery.data ?? []);
   // skills[] presented A-Z, per requirement
-  const sortedSkills = [...(worker.skills ?? [])].sort((a, b) =>
+  const sortedSkills = categoriesQuery.isSuccess
+    ? (worker.skills ?? []).filter((skill) =>
+        isCustomerVisibleSubCategory(skill.subCategory, visibleSubCategoryIds)
+      ).sort((a, b) =>
     (a.subCategory?.name ?? '').localeCompare(b.subCategory?.name ?? '')
-  );
+      )
+    : [];
   const primaryCategoryName = sortedSkills[0]?.subCategory?.category?.name;
 
   return (
@@ -215,9 +230,7 @@ export default function WorkerDetailsPage() {
     <div className="flex items-center gap-1 mt-0.5">
       <MapPin className="w-4 h-4" />
       <span className="font-semibold text-sm">
-        {worker.city
-          ? `${worker.city}${worker.state ? `, ${worker.state}` : ''}`
-          : 'Location not set'}
+        {formatWorkerLocations(worker) || 'Location not set'}
       </span>
     </div>
   </div>
@@ -230,14 +243,25 @@ export default function WorkerDetailsPage() {
   </div>
 </div>
 
-                <Button
-                  size="lg"
-                  className="w-full sm:w-auto mt-4 gap-2"
-                  onClick={() => navigate('/booking/create', { state: { worker } })}
-                >
-                  <ClipboardList className="w-4 h-4" />
-                  Create Requirement
-                </Button>
+                <div className="flex flex-col sm:flex-row gap-2 mt-4">
+                  <Button
+                    size="lg"
+                    className="w-full sm:w-auto gap-2"
+                    onClick={() => navigate('/booking/create', { state: { worker } })}
+                  >
+                    <CalendarClock className="w-4 h-4" />
+                    Book This Worker
+                  </Button>
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    className="w-full sm:w-auto gap-2"
+                    onClick={() => navigate('/customer/requirements/new', { state: { worker } })}
+                  >
+                    <ClipboardList className="w-4 h-4" />
+                    Create Requirement
+                  </Button>
+                </div>
               </div>
             </div>
           </CardContent>

@@ -6,6 +6,58 @@ import {
   assertRequirementOwner,
   getRequirementActor,
 } from "./requirement.access";
+import type {
+  CreateRequirementInput,
+  UpdateRequirementInput,
+} from "./requirement.validation";
+
+const REGULAR_EMPLOYMENT_TYPES = new Set([
+  "PERMANENT",
+  "CONTRACT",
+  "TEMPORARY",
+  "FULL_TIME",
+  "PART_TIME",
+]);
+
+const BULK_EMPLOYMENT_TYPES = new Set([
+  "PERMANENT",
+  "CONTRACT",
+  "TEMPORARY",
+]);
+
+const assertBulkRequirement = (requirement: {
+  requiredWorkerCount: number;
+  assignmentMode: string;
+  employmentTypes: string[];
+  shiftTiming?: string | null;
+  city: string;
+  joiningDate: string;
+  preferredWorkerProfileId?: string | null;
+}) => {
+  if (!Number.isInteger(requirement.requiredWorkerCount) || requirement.requiredWorkerCount <= 1) {
+    throw new Error("Bulk Manpower requires at least two workers");
+  }
+  if (requirement.assignmentMode !== "BULK_WORKFORCE") {
+    throw new Error("Bulk Manpower must use the bulk workforce assignment pool");
+  }
+  if (requirement.employmentTypes.length !== 1 || !BULK_EMPLOYMENT_TYPES.has(requirement.employmentTypes[0])) {
+    throw new Error("Choose one valid Bulk Manpower employment arrangement");
+  }
+  if (!requirement.shiftTiming) throw new Error("Choose the common shift for all workers");
+  if (requirement.city.trim().length < 2) throw new Error("Enter a valid work city");
+  if (requirement.preferredWorkerProfileId) {
+    throw new Error("Bulk Manpower uses the shared matching pool, not a preferred single worker");
+  }
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(requirement.joiningDate);
+  if (!dateMatch) throw new Error("Enter a valid joining date");
+  const [, year, month, day] = dateMatch;
+  const joiningDate = new Date(0);
+  joiningDate.setUTCHours(0, 0, 0, 0);
+  joiningDate.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  if (joiningDate.toISOString().slice(0, 10) !== requirement.joiningDate) {
+    throw new Error("Enter a valid joining date");
+  }
+};
 
 const requirementInclude = {
   category: true,
@@ -110,8 +162,33 @@ const validatePreferredWorker = async (
 
 export const createRequirement = async (
   userId: string,
-  data: any
+  data: CreateRequirementInput
 ) => {
+  const businessModel = data.businessModel ?? "REGULAR_EMPLOYMENT";
+  if (businessModel === "REGULAR_EMPLOYMENT") {
+    if (data.requiredWorkerCount !== undefined && data.requiredWorkerCount !== 1) {
+      throw new Error("Regular Employment requirements must request one worker");
+    }
+    if (data.assignmentMode === "BULK_WORKFORCE") {
+      throw new Error("Regular Employment requirements cannot use bulk assignment");
+    }
+    if (data.employmentTypes.some((type) => !REGULAR_EMPLOYMENT_TYPES.has(type))) {
+      throw new Error("Choose a valid employment type for Regular Employment");
+    }
+  } else if (businessModel === "BULK_MANPOWER") {
+    assertBulkRequirement({
+      requiredWorkerCount: data.requiredWorkerCount,
+      assignmentMode: data.assignmentMode,
+      employmentTypes: data.employmentTypes,
+      shiftTiming: data.shiftTiming,
+      city: data.city,
+      joiningDate: data.joiningDate,
+      preferredWorkerProfileId: data.preferredWorkerProfileId,
+    });
+  } else {
+    throw new Error("Gig Work bookings must use the Booking workflow");
+  }
+
   const actor = await getRequirementActor(userId);
 
   const category = await prisma.category.findUnique({
@@ -137,6 +214,10 @@ export const createRequirement = async (
     );
   }
 
+  if (actor.role === "CUSTOMER" && (!category.isVisible || !subCategory.isVisible)) {
+    throw new Error("This category or sub-category is not currently available");
+  }
+
   /* Preferred Single validation */
   if (
     data.assignmentMode === "PREFERRED_SINGLE" &&
@@ -156,6 +237,7 @@ export const createRequirement = async (
 
   return prisma.requirement.create({
     data: {
+      businessModel,
       createdById: userId,
 
       categoryId: data.categoryId,
@@ -181,7 +263,7 @@ export const createRequirement = async (
         data.assignmentMode ?? "SINGLE_WITH_BACKUP",
 
       backupPoolSize:
-        data.backupPoolSize ?? 10,
+        data.backupPoolSize ?? (businessModel === "BULK_MANPOWER" ? 0 : 10),
 
       preferredWorkerProfileId:
         data.preferredWorkerProfileId ?? null,
@@ -256,7 +338,7 @@ export const getRequirementById = async (
 export const updateRequirement = async (
   requirementId: string,
   userId: string,
-  data: any
+  data: UpdateRequirementInput
 ) => {
   const requirement =
     await prisma.requirement.findUnique({
@@ -269,7 +351,11 @@ export const updateRequirement = async (
     throw new Error("Requirement not found");
   }
 
-  await assertRequirementOwner(userId, requirement);
+  const actor = await assertRequirementOwner(userId, requirement);
+
+  if (data.businessModel !== undefined && data.businessModel !== requirement.businessModel) {
+    throw new Error("A requirement's business model cannot be changed");
+  }
 
   // Requirements can only be edited while still being a draft.
   if (requirement.status !== "DRAFT") {
@@ -291,6 +377,33 @@ export const updateRequirement = async (
   const assignmentMode =
     data.assignmentMode ??
     requirement.assignmentMode;
+
+  const requiredWorkerCount =
+    data.requiredWorkerCount ?? requirement.requiredWorkerCount;
+
+  if (requirement.businessModel === "REGULAR_EMPLOYMENT") {
+    if (requiredWorkerCount !== 1) {
+      throw new Error("Regular Employment requirements must request one worker");
+    }
+    if (assignmentMode === "BULK_WORKFORCE") {
+      throw new Error("Regular Employment requirements cannot use bulk assignment");
+    }
+    if (data.employmentTypes?.some((type) => !REGULAR_EMPLOYMENT_TYPES.has(type))) {
+      throw new Error("Choose a valid employment type for Regular Employment");
+    }
+  } else if (requirement.businessModel === "BULK_MANPOWER") {
+    assertBulkRequirement({
+      requiredWorkerCount,
+      assignmentMode,
+      employmentTypes: data.employmentTypes ?? requirement.employmentTypes,
+      shiftTiming: data.shiftTiming ?? requirement.shiftTiming,
+      city: data.city ?? requirement.city,
+      joiningDate: data.joiningDate ?? requirement.joiningDate.toISOString().slice(0, 10),
+      preferredWorkerProfileId: data.preferredWorkerProfileId !== undefined
+        ? data.preferredWorkerProfileId
+        : requirement.preferredWorkerProfileId,
+    });
+  }
 
   const preferredWorkerProfileId =
     data.preferredWorkerProfileId !== undefined
@@ -321,6 +434,16 @@ export const updateRequirement = async (
     throw new Error(
       "Sub-category does not belong to the selected category"
     );
+  }
+
+  const categorySelectionChanged =
+    data.categoryId !== undefined || data.subCategoryId !== undefined;
+  if (
+    actor?.role === "CUSTOMER" &&
+    categorySelectionChanged &&
+    (!category.isVisible || !subCategory.isVisible)
+  ) {
+    throw new Error("This category or sub-category is not currently available");
   }
 
   /* Preferred Single must have a worker */
