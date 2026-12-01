@@ -14,11 +14,13 @@ import requirementRoutes from "../modules/requirement/requirement.routes";
 import matchingRoutes from "../modules/matching/matching.routes";
 import crmRoutes from "../modules/crm/crm.routes";
 import partnerRoutes from "../modules/partner/partner.routes";
+import miniAdminRoutes from "../modules/mini-admin/mini-admin.routes";
 
 const router = express.Router();
 
 router.use("/auth", authRoutes);
 router.use("/partner", partnerRoutes);
+router.use("/mini-admin", miniAdminRoutes);
 router.use("/test", testRoutes);
 router.use("/worker", workerRoutes);
 router.use(

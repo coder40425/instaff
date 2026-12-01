@@ -1,12 +1,17 @@
 import prisma from "../../config/prisma";
 import bcrypt from "bcrypt";
 import { generateToken } from "../../utils/generateToken";
-import { partnerRegistrationSchema } from "./auth.validation";
+import { partnerRegistrationSchema, registerSchema } from "./auth.validation";
 import { workerLimitForPartnerType } from "../partner/partner.constants";
 
-export const registerUser = async (data: any) => {
-  if (data?.role === "PARTNER") {
-    const parsed = partnerRegistrationSchema.safeParse(data);
+export const registerUser = async (data: unknown) => {
+  const registration = registerSchema.safeParse(data);
+  if (!registration.success) {
+    throw new Error(registration.error.issues[0]?.message || "Invalid registration details");
+  }
+
+  if (registration.data.role === "PARTNER") {
+    const parsed = partnerRegistrationSchema.safeParse(registration.data);
     if (!parsed.success) {
       throw new Error(parsed.error.issues[0]?.message || "Invalid Partner registration details");
     }
@@ -34,15 +39,16 @@ export const registerUser = async (data: any) => {
       },
     });
 
-    const token = generateToken(user.id, user.role);
+    const token = generateToken(user);
     const { password: _, ...safeUser } = user;
 
     return { token, user: safeUser };
   }
 
+  const registrationData = registration.data;
   const existingUser = await prisma.user.findUnique({
     where: {
-      phone: data.phone,
+      phone: registrationData.phone,
     },
   });
 
@@ -50,18 +56,18 @@ export const registerUser = async (data: any) => {
     throw new Error("User already exists");
   }
 
-  const hashedPassword = await bcrypt.hash(data.password, 10);
+  const hashedPassword = await bcrypt.hash(registrationData.password, 10);
 
   const user = await prisma.user.create({
     data: {
-      name: data.name,
-      phone: data.phone,
+      name: registrationData.name,
+      phone: registrationData.phone,
       password: hashedPassword,
-      role: data.role,
+      role: registrationData.role,
     },
   });
 
-  const token = generateToken(user.id, user.role);
+  const token = generateToken(user);
 
   const { password: _, ...safeUser } = user;
 
@@ -85,6 +91,10 @@ export const loginUser = async (
     throw new Error("Invalid credentials");
   }
 
+  if (!user.isActive) {
+    throw new Error("Invalid credentials");
+  }
+
   const isMatch = await bcrypt.compare(
     password,
     user.password
@@ -94,7 +104,7 @@ export const loginUser = async (
     throw new Error("Invalid credentials");
   }
 
-  const token = generateToken(user.id, user.role);
+  const token = generateToken(user);
 
   const { password: _, ...safeUser } = user;
 

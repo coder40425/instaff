@@ -21,11 +21,31 @@ import {
   replacementCandidates,
   getPaymentInfo, updatePaymentInfo,
   workerWallets, settleWallet, workerWalletDetail,
+  miniAdminAuditLogs,
 } from "./admin.controller";
+import {
+  createTerritoryHandler,
+  createMiniAdminHandler,
+  deactivateMiniAdminHandler,
+  getMiniAdminTerritories,
+  getMiniAdmins,
+  setTerritoryActiveHandler,
+  updateMiniAdminTerritoriesHandler,
+} from "./mini-admin.controller";
 
 const router = express.Router();
 
 router.use(authMiddleware, authorizeRoles("ADMIN"));
+
+// Mini Admin accounts
+router.get("/mini-admins/territories", getMiniAdminTerritories);
+router.post("/mini-admins/territories", createTerritoryHandler);
+router.patch("/mini-admins/territories/:territoryId/status", setTerritoryActiveHandler);
+router.get("/mini-admins", getMiniAdmins);
+router.post("/mini-admins", createMiniAdminHandler);
+router.put("/mini-admins/:userId/territories", updateMiniAdminTerritoriesHandler);
+router.patch("/mini-admins/:userId/deactivate", deactivateMiniAdminHandler);
+router.get("/activity-logs/mini-admins", miniAdminAuditLogs);
 
 // Categories
 router.get("/categories", getAdminCategories);

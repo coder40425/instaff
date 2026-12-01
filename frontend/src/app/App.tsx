@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from './hooks/useAuth';
 import LandingPage from './features/landing/LandingPage';
 import LoginPage from './features/auth/LoginPage';
 import RegisterPage from './features/auth/RegisterPage';
+import MiniAdminInvitationPage from './features/auth/MiniAdminInvitationPage';
 
 import CustomerDashboard from './features/customer/CustomerDashboard';
 import CustomerHome from './features/customer/CustomerHome';
@@ -39,6 +40,20 @@ import ComplaintManagement from './features/admin/ComplaintManagement';
 import AdminWallets from './features/admin/AdminWallets';
 import AdminPaymentSettings from './features/admin/AdminPaymentSettings';
 import AdminCategoryManagement from './features/admin/AdminCategoryManagement';
+import MiniAdminManagement from './features/admin/MiniAdminManagement';
+import MiniAdminDashboard from './features/mini-admin/MiniAdminDashboard';
+import MiniAdminLayout from './layouts/MiniAdminLayout';
+import MiniAdminWorkers from './features/mini-admin/MiniAdminWorkers';
+import MiniAdminPendingWorkers from './features/mini-admin/MiniAdminPendingWorkers';
+import MiniAdminWorkerDetails from './features/mini-admin/MiniAdminWorkerDetails';
+import MiniAdminBookings from './features/mini-admin/MiniAdminBookings';
+import MiniAdminBookingDetails from './features/mini-admin/MiniAdminBookingDetails';
+import MiniAdminRequirements from './features/mini-admin/MiniAdminRequirements';
+import MiniAdminRequirementDetails from './features/mini-admin/MiniAdminRequirementDetails';
+import MiniAdminProfile from './features/mini-admin/MiniAdminProfile';
+import MiniAdminPartners from './features/mini-admin/MiniAdminPartners';
+import MiniAdminComplaints from './features/mini-admin/MiniAdminComplaints';
+import MiniAdminAuditLogs from './features/admin/MiniAdminAuditLogs';
 
 // ── CRM / Operations (new) ──────────────────────────────────────────────────
 import CrmOverview from './features/admin/crm/CrmOverview';
@@ -146,6 +161,7 @@ function AppRoutes() {
       <Route path="/" element={<LandingPage />} />
       <Route path="/auth/login" element={<LoginPage />} />
       <Route path="/auth/register" element={<RegisterPage />} />
+      <Route path="/mini-admin/accept-invitation" element={<MiniAdminInvitationPage />} />
 
       <Route path="/customer" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><CustomerDashboard /></ProtectedRoute>} />
       <Route path="/customer/home" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><CustomerHome /></ProtectedRoute>} />
@@ -178,6 +194,23 @@ function AppRoutes() {
       <Route path="/admin/wallets" element={<ProtectedRoute allowedRoles={['ADMIN']}><AdminWallets /></ProtectedRoute>} />
       <Route path="/admin/payment-settings" element={<ProtectedRoute allowedRoles={['ADMIN']}><AdminPaymentSettings /></ProtectedRoute>} />
       <Route path="/admin/categories" element={<ProtectedRoute allowedRoles={['ADMIN']}><AdminCategoryManagement /></ProtectedRoute>} />
+      <Route path="/admin/mini-admins" element={<ProtectedRoute allowedRoles={['ADMIN']}><MiniAdminManagement /></ProtectedRoute>} />
+      <Route path="/admin/activity/mini-admins" element={<ProtectedRoute allowedRoles={['ADMIN']}><MiniAdminAuditLogs /></ProtectedRoute>} />
+
+      <Route path="/mini-admin" element={<ProtectedRoute allowedRoles={['MINI_ADMIN']}><MiniAdminLayout /></ProtectedRoute>}>
+        <Route index element={<Navigate to="overview" replace />} />
+        <Route path="overview" element={<MiniAdminDashboard />} />
+        <Route path="workers" element={<MiniAdminWorkers />} />
+        <Route path="workers/pending" element={<MiniAdminPendingWorkers />} />
+        <Route path="workers/:userId" element={<MiniAdminWorkerDetails />} />
+        <Route path="partners" element={<MiniAdminPartners />} />
+        <Route path="bookings" element={<MiniAdminBookings />} />
+        <Route path="bookings/:bookingId" element={<MiniAdminBookingDetails />} />
+        <Route path="complaints" element={<MiniAdminComplaints />} />
+        <Route path="requirements" element={<MiniAdminRequirements />} />
+        <Route path="requirements/:requirementId" element={<MiniAdminRequirementDetails />} />
+        <Route path="profile" element={<MiniAdminProfile />} />
+      </Route>
 
       {/* ── CRM / Operations routes (new) ── */}
       <Route path="/admin/crm" element={<ProtectedRoute allowedRoles={['ADMIN']}><CrmOverview /></ProtectedRoute>} />

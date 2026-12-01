@@ -1,10 +1,18 @@
 import prisma from "../../config/prisma";
+import type { Prisma } from "@prisma/client";
 import { customerWorkerSelect } from "../worker/worker.public";
 import { assertRequirementOwner } from "../requirement/requirement.access";
 import {
   workerLocationWhere,
   workerMatchesRequirementLocation,
 } from "../../utils/workerLocation";
+import { recordMiniAdminAction } from "../audit/activity-log.service";
+
+type MiniAdminRequirementScope = {
+  requirementScope: Prisma.RequirementWhereInput;
+  workerScope?: Prisma.WorkerProfileWhereInput;
+  actorId: string;
+};
 
 type RequirementForMatching = {
   id: string;
@@ -322,14 +330,13 @@ export const getRequirementMatchingExclusionSummary = async (
 export const generateRequirementMatches = async (
   requirementId: string,
   userId: string,
-  isAdmin = false
+  isAdmin = false,
+  miniAdminScope?: MiniAdminRequirementScope
 ) => {
-  const requirement =
-    await prisma.requirement.findUnique({
-      where: {
-        id: requirementId,
-      },
-    });
+  if (miniAdminScope && !miniAdminScope.actorId) throw new Error("A Mini Admin audit actor is required.");
+  const requirement = miniAdminScope
+    ? await prisma.requirement.findFirst({ where: { AND: [{ id: requirementId }, miniAdminScope.requirementScope] } })
+    : await prisma.requirement.findUnique({ where: { id: requirementId } });
 
   if (!requirement) {
     throw new Error("Requirement not found");
@@ -355,8 +362,16 @@ export const generateRequirementMatches = async (
     );
   }
 
-  const matches =
-    await findMatchingWorkers(requirement);
+  const allMatches = await findMatchingWorkers(requirement);
+  const permittedWorkerIds = miniAdminScope?.workerScope
+    ? new Set((await prisma.workerProfile.findMany({
+        where: { AND: [{ id: { in: allMatches.map((match) => match.workerProfileId) } }, miniAdminScope.workerScope] },
+        select: { id: true },
+      })).map((worker) => worker.id))
+    : null;
+  const matches = permittedWorkerIds
+    ? allMatches.filter((match) => permittedWorkerIds.has(match.workerProfileId))
+    : allMatches;
 
   const owningPartner =
     requirement.source === "PARTNER_CLIENT"
@@ -370,8 +385,10 @@ export const generateRequirementMatches = async (
     // Serialize matching against cancellation and assignment transitions.
     const matching = await tx.requirement.updateMany({
       where: {
-        id: requirementId,
-        status: { in: ["OPEN", "MATCHING"] },
+        AND: [
+          { id: requirementId, status: { in: ["OPEN", "MATCHING"] } },
+          ...(miniAdminScope ? [miniAdminScope.requirementScope] : []),
+        ],
       },
       data: { status: "MATCHING" },
     });
@@ -380,7 +397,13 @@ export const generateRequirementMatches = async (
     }
 
     const existingCandidates = await tx.requirementCandidate.findMany({
-      where: { requirementId },
+      where: {
+        requirementId,
+        ...(miniAdminScope ? {
+          requirement: miniAdminScope.requirementScope,
+          ...(miniAdminScope.workerScope ? { workerProfile: miniAdminScope.workerScope } : {}),
+        } : {}),
+      },
       select: { workerProfileId: true, status: true },
     });
     const existingStatus = new Map(
@@ -429,8 +452,26 @@ export const generateRequirementMatches = async (
       });
     }
 
+    if (miniAdminScope) {
+      await recordMiniAdminAction(
+        tx,
+        miniAdminScope.actorId,
+        "REQUIREMENT_MATCHES_GENERATED",
+        "REQUIREMENT",
+        requirementId,
+        null,
+        { before: { status: requirement.status }, after: { status: "MATCHING", candidateCount: matches.length } }
+      );
+    }
+
     return tx.requirementCandidate.findMany({
-      where: { requirementId },
+      where: {
+        requirementId,
+        ...(miniAdminScope ? {
+          requirement: miniAdminScope.requirementScope,
+          ...(miniAdminScope.workerScope ? { workerProfile: miniAdminScope.workerScope } : {}),
+        } : {}),
+      },
       select: {
         id: true,
         requirementId: true,
