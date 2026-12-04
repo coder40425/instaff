@@ -1,4 +1,4 @@
-export type Role = 'CUSTOMER' | 'WORKER' | 'ADMIN' | 'EMPLOYER' | 'PARTNER';
+export type Role = 'CUSTOMER' | 'WORKER' | 'ADMIN' | 'EMPLOYER' | 'PARTNER' | 'MINI_ADMIN';
 
 export type BookingStatus =
   | 'PENDING'
@@ -151,6 +151,216 @@ export interface User {
   longitude?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface MiniAdminTerritory {
+  id: string;
+  name: string;
+  city: string;
+  state: string;
+  isActive: boolean;
+}
+
+export interface MiniAdminPartnerSummary {
+  id: string;
+  partnerType: string;
+  status: string;
+  workerLimit: number;
+  businessName: string | null;
+  city: string;
+  state: string;
+  createdAt: string;
+  user: { id: string; name: string; phone: string };
+}
+
+export interface MiniAdminAccount {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  isActive: boolean;
+  status: 'ACTIVE' | 'INVITATION_PENDING' | 'DEACTIVATED';
+  createdAt: string;
+  territories: MiniAdminTerritory[];
+}
+
+export interface MiniAdminDashboardData {
+  user: {
+    id: string;
+    name: string;
+    phone: string;
+    email: string | null;
+    role: 'MINI_ADMIN';
+    isActive: boolean;
+    accountStatus: 'ACTIVE' | 'INACTIVE';
+    createdAt: string;
+  };
+  territories: MiniAdminTerritory[];
+  stats: {
+    totalWorkers: number;
+    pendingWorkers: number;
+    verifiedWorkers: number;
+    rejectedWorkers: number;
+    suspendedWorkers: number;
+    totalBookings: number;
+    totalRequirements: number;
+  };
+  recentActivity: Array<{
+    id: string;
+    type: 'WORKER' | 'BOOKING' | 'REQUIREMENT';
+    description: string;
+    createdAt: string;
+  }>;
+}
+
+export interface MiniAdminWorker {
+  id: string;
+  userId: string;
+  aadhaarLastFour: string;
+  experience: number;
+  expectedSalary: number;
+  employmentTypes: string[];
+  workMode: string | null;
+  workGeography: string | null;
+  preferredCountries: string[];
+  isAvailable: boolean;
+  city: string | null;
+  state: string | null;
+  createdAt: string;
+  gender: string | null;
+  isSuspended: boolean;
+  isVerified: boolean;
+  rejectionReason: string | null;
+  rating: number;
+  totalReviews: number;
+  verifiedAt: string | null;
+  aboutYourself: string | null;
+  availableTimings: string | null;
+  canRelocate: boolean;
+  certifications: string | null;
+  dateOfBirth: string | null;
+  education: string | null;
+  languagesKnown: string[];
+  maritalStatus: string | null;
+  profilePhotoUrl: string | null;
+  user: { id: string; name: string; phone: string; email: string | null; isActive: boolean };
+  locations: Array<{ id: string; city: string; state: string | null; isPrimary: boolean }>;
+  skills: Array<{ id: string; subCategory: { id: string; name: string; category: { name: string } } }>;
+}
+
+export interface MiniAdminBooking {
+  id: string;
+  bookingType: BookingType;
+  status: BookingStatus;
+  city: string;
+  scheduledDate: string;
+  durationMinutes: number;
+  createdAt: string;
+  updatedAt: string;
+  replacementRequested: boolean;
+  replacementReason: string | null;
+  cancelledAt: string | null;
+  cancellationReason: string | null;
+  cancelledBy: string | null;
+  workerName: string;
+  subCategory: { name: string; category: { name: string } };
+}
+
+export interface MiniAdminReplacementCandidate {
+  id: string;
+  userId: string;
+  experience: number;
+  rating: number;
+  user: { id: string; name: string };
+  skills: Array<{ id: string; subCategory: { name: string } }>;
+  locations: Array<{ city: string; state: string | null; isPrimary: boolean }>;
+}
+
+export interface MiniAdminComplaint {
+  id: string;
+  bookingId: string;
+  raisedByUserId: string;
+  againstUserId: string;
+  reason: string;
+  description: string | null;
+  status: string;
+  adminNotes: string | null;
+  createdAt: string;
+  booking: { customerName: string; workerName: string; city: string; status: string };
+}
+
+export interface MiniAdminRequirement {
+  id: string;
+  city: string;
+  state: string | null;
+  joiningDate: string;
+  requiredWorkerCount: number;
+  status: string;
+  source: string;
+  createdAt: string;
+  updatedAt: string;
+  category: { name: string };
+  subCategory: { name: string };
+}
+
+export interface MiniAdminRequirementDetail extends MiniAdminRequirement {
+  assignmentMode: 'PREFERRED_SINGLE' | 'SINGLE_WITH_BACKUP' | 'BULK_WORKFORCE';
+  backupPoolSize: number;
+  candidates: Array<{
+    id: string;
+    workerProfileId: string;
+    status: 'RECOMMENDED' | 'SHORTLISTED' | 'PRIMARY' | 'BACKUP' | 'OFFERED' | 'ASSIGNED' | 'REJECTED' | 'EXPIRED';
+    matchScore: number | null;
+    matchReason: string | null;
+    rank: number | null;
+    offeredAt: string | null;
+    acceptedAt: string | null;
+    assignedAt: string | null;
+    workerProfile: {
+      id: string;
+      userId: string;
+      isVerified: boolean;
+      isSuspended: boolean;
+      isAvailable: boolean;
+      city: string | null;
+      state: string | null;
+      experience: number;
+      profilePhotoUrl: string | null;
+      user: { id: string; name: string };
+      skills: Array<{ subCategory: { id: string; name: string } }>;
+      locations: Array<{ city: string; state: string | null; isPrimary: boolean }>;
+    };
+    replacementRequestsCurrent: Array<{
+      id: string;
+      status: string;
+      reason: string;
+      createdAt: string;
+      replacementCandidateId: string | null;
+      replacementCandidate: { id: string; workerProfile: { user: { name: string } } } | null;
+    }>;
+  }>;
+}
+
+export interface MiniAdminAuditLog {
+  id: string;
+  actorId: string;
+  actorRole: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  entityName: string | null;
+  reason: string | null;
+  metadata: unknown;
+  createdAt: string;
+  actor: { id: string; name: string; phone: string };
+}
+
+export interface MiniAdminAuditResponse {
+  items: MiniAdminAuditLog[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
 }
 
 export interface WorkerLocation {
@@ -383,7 +593,7 @@ export interface RegisterRequest {
   name: string;
   phone: string;
   password: string;
-  role: Role;
+  role: 'CUSTOMER' | 'WORKER' | 'EMPLOYER' | 'PARTNER';
   partnerType?: import('./partner').PartnerType;
 }
 

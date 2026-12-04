@@ -4,7 +4,7 @@ import AdminLayout from '../../layouts/AdminLayout';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { adminService } from '../../services/api';
-import { Users, CheckCircle, Calendar, DollarSign, TrendingUp, UserCheck, Wallet, QrCode } from 'lucide-react';
+import { Users, CheckCircle, Calendar, DollarSign, TrendingUp, UserCheck, Wallet, QrCode, UserPlus } from 'lucide-react';
 
 const quickActions = [
   { label: 'View Analytics',     path: '/admin/analytics',        icon: TrendingUp },
@@ -13,6 +13,7 @@ const quickActions = [
   { label: 'Worker Wallets',     path: '/admin/wallets',          icon: Wallet },
   { label: 'Payment Settings',   path: '/admin/payment-settings', icon: QrCode },
   { label: 'View Complaints',    path: '/admin/complaints',       icon: CheckCircle },
+  { label: 'Mini Admin Accounts', path: '/admin/mini-admins',       icon: UserPlus },
 ];
 
 export default function AdminDashboard() {
@@ -21,6 +22,10 @@ export default function AdminDashboard() {
   const { data: analytics } = useQuery({
     queryKey: ['admin-analytics'],
     queryFn: adminService.getAnalytics,
+  });
+  const { data: miniAdminActivity } = useQuery({
+    queryKey: ['mini-admin-audit', 'dashboard'],
+    queryFn: () => adminService.getMiniAdminAuditLogs({ limit: 5 }),
   });
 
   return (
@@ -127,9 +132,9 @@ export default function AdminDashboard() {
           </Card>
 
           <Card>
-            <CardHeader><CardTitle>Recent Activity</CardTitle></CardHeader>
-            <CardContent>
-              <p className="text-center text-neutral-500 py-8">No recent activity</p>
+            <CardHeader className="flex flex-row items-center justify-between"><CardTitle>Mini Admin activity</CardTitle><Button size="sm" variant="outline" onClick={() => navigate('/admin/activity/mini-admins')}>View all</Button></CardHeader>
+            <CardContent className="space-y-3">
+              {miniAdminActivity?.items.length ? miniAdminActivity.items.map((log) => <div key={log.id} className="border-b pb-2 last:border-0"><p className="text-sm font-medium">{log.action.replace(/_/g, ' ')}</p><p className="text-xs text-neutral-500">{log.actor.name} · {log.actor.phone} · {new Date(log.createdAt).toLocaleString('en-IN')}</p></div>) : <p className="py-8 text-center text-neutral-500">No Mini Admin activity recorded yet</p>}
             </CardContent>
           </Card>
         </div>

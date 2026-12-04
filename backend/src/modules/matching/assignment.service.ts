@@ -3,6 +3,7 @@ import prisma from "../../config/prisma";
 import { customerWorkerSelect } from "../worker/worker.public";
 import { workerMatchesRequirementLocation } from "../../utils/workerLocation";
 import { assertRequirementOwner } from "../requirement/requirement.access";
+import { recordMiniAdminAction } from "../audit/activity-log.service";
 import {
   findMatchingWorkers,
   getRequirementMatchingExclusionSummary,
@@ -15,6 +16,12 @@ const ASSIGNABLE_CANDIDATE_STATUSES = [
   "PRIMARY",
   "BACKUP",
 ] as const;
+
+type MiniAdminRequirementScope = {
+  requirementScope: Prisma.RequirementWhereInput;
+  workerScope: Prisma.WorkerProfileWhereInput;
+  actorId: string;
+};
 
 export const releaseWorkerAvailabilityIfIdle = async (
   tx: Prisma.TransactionClient,
@@ -65,14 +72,13 @@ export const releaseWorkerAvailabilityIfIdle = async (
 export const buildAssignmentPool = async (
   requirementId: string,
   userId: string,
-  isAdmin = false
+  isAdmin = false,
+  miniAdminScope?: MiniAdminRequirementScope
 ) => {
-  const requirement =
-    await prisma.requirement.findUnique({
-      where: {
-        id: requirementId,
-      },
-    });
+  if (miniAdminScope && !miniAdminScope.actorId) throw new Error("A Mini Admin audit actor is required.");
+  const requirement = miniAdminScope
+    ? await prisma.requirement.findFirst({ where: { AND: [{ id: requirementId }, miniAdminScope.requirementScope] } })
+    : await prisma.requirement.findUnique({ where: { id: requirementId } });
 
   if (!requirement) {
     throw new Error("Requirement not found");
@@ -101,8 +107,12 @@ export const buildAssignmentPool = async (
 
   const candidates =
     await prisma.requirementCandidate.findMany({
-      where: {
+    where: {
         requirementId,
+      ...(miniAdminScope ? {
+        requirement: miniAdminScope.requirementScope,
+        ...(miniAdminScope.workerScope ? { workerProfile: miniAdminScope.workerScope } : {}),
+      } : {}),
         workerProfileId: {
           in: currentlyEligibleWorkers.map((worker) => worker.workerProfileId),
         },
@@ -147,7 +157,8 @@ export const buildAssignmentPool = async (
   // Preferred single:
   // only one worker should be PRIMARY.
   if (requirement.assignmentMode === "PREFERRED_SINGLE") {
-    if (!requirement.preferredWorkerProfileId) {
+    const preferredWorkerProfileId = requirement.preferredWorkerProfileId;
+    if (!preferredWorkerProfileId) {
       throw new Error(
         "Preferred worker is required for preferred single assignment"
       );
@@ -156,8 +167,7 @@ export const buildAssignmentPool = async (
     const preferredCandidate =
       candidates.find(
         (candidate) =>
-          candidate.workerProfileId ===
-          requirement.preferredWorkerProfileId
+          candidate.workerProfileId === preferredWorkerProfileId
       );
 
     if (!preferredCandidate) {
@@ -166,34 +176,42 @@ export const buildAssignmentPool = async (
       );
     }
 
-    await prisma.$transaction([
-      prisma.requirementCandidate.updateMany({
+    await prisma.$transaction(async (tx) => {
+      if (miniAdminScope) {
+        const locked = await tx.requirement.updateMany({
+          where: { AND: [{ id: requirementId, status: { notIn: ["CANCELLED", "COMPLETED", "FILLED"] } }, miniAdminScope.requirementScope] },
+          data: { updatedAt: new Date() },
+        });
+        if (locked.count !== 1) throw new Error("Requirement is no longer available in the assigned territory");
+      }
+
+      const relationScope = miniAdminScope ? {
+        requirement: miniAdminScope.requirementScope,
+        ...(miniAdminScope.workerScope ? { workerProfile: miniAdminScope.workerScope } : {}),
+      } : {};
+      await tx.requirementCandidate.updateMany({
         where: {
           requirementId,
-          status: {
-            in: [
-              "PRIMARY",
-              "BACKUP",
-            ],
-          },
-          workerProfileId: {
-            not: requirement.preferredWorkerProfileId,
-          },
+          ...relationScope,
+          status: { in: ["PRIMARY", "BACKUP"] },
+          workerProfileId: { not: preferredWorkerProfileId },
         },
-        data: {
-          status: "RECOMMENDED",
-        },
-      }),
+        data: { status: "RECOMMENDED" },
+      });
 
-      prisma.requirementCandidate.update({
-        where: {
-          id: preferredCandidate.id,
-        },
-        data: {
-          status: "PRIMARY",
-        },
-      }),
-    ]);
+      const preferredUpdated = await tx.requirementCandidate.updateMany({
+        where: { id: preferredCandidate.id, requirementId, ...relationScope },
+        data: { status: "PRIMARY" },
+      });
+      if (preferredUpdated.count !== 1) throw new Error("Preferred worker candidate is no longer available");
+
+      if (miniAdminScope) {
+        await recordMiniAdminAction(tx, miniAdminScope.actorId, "REQUIREMENT_ASSIGNMENT_POOL_BUILT", "REQUIREMENT", requirementId, null, {
+          before: { primaryCount: candidates.filter((candidate) => candidate.status === "PRIMARY").length, backupCount: candidates.filter((candidate) => candidate.status === "BACKUP").length },
+          after: { primaryCount: 1, backupCount: 0, assignmentMode: requirement.assignmentMode },
+        });
+      }
+    });
   } else {
     // Single-with-backup:
     // 1 PRIMARY + backupPoolSize BACKUP workers.
@@ -230,11 +248,24 @@ export const buildAssignmentPool = async (
     );
 
     await prisma.$transaction(async (tx) => {
+      if (miniAdminScope) {
+        const locked = await tx.requirement.updateMany({
+          where: { AND: [{ id: requirementId, status: { notIn: ["CANCELLED", "COMPLETED", "FILLED"] } }, miniAdminScope.requirementScope] },
+          data: { updatedAt: new Date() },
+        });
+        if (locked.count !== 1) throw new Error("Requirement is no longer available in the assigned territory");
+      }
+      const relationScope = miniAdminScope ? {
+        requirement: miniAdminScope.requirementScope,
+        ...(miniAdminScope.workerScope ? { workerProfile: miniAdminScope.workerScope } : {}),
+      } : {};
+
       // Reset previous pool candidates that are
       // not part of the newly calculated pool.
       await tx.requirementCandidate.updateMany({
         where: {
           requirementId,
+          ...relationScope,
           status: {
             in: [
               "PRIMARY",
@@ -253,6 +284,8 @@ export const buildAssignmentPool = async (
       if (primaryCandidates.length > 0) {
         await tx.requirementCandidate.updateMany({
           where: {
+            requirementId,
+            ...relationScope,
             id: {
               in: primaryCandidates.map(
                 (candidate) => candidate.id
@@ -268,6 +301,8 @@ export const buildAssignmentPool = async (
       if (backupCandidates.length > 0) {
         await tx.requirementCandidate.updateMany({
           where: {
+            requirementId,
+            ...relationScope,
             id: {
               in: backupCandidates.map(
                 (candidate) => candidate.id
@@ -279,12 +314,23 @@ export const buildAssignmentPool = async (
           },
         });
       }
+
+      if (miniAdminScope) {
+        await recordMiniAdminAction(tx, miniAdminScope.actorId, "REQUIREMENT_ASSIGNMENT_POOL_BUILT", "REQUIREMENT", requirementId, null, {
+          before: { primaryCount: candidates.filter((candidate) => candidate.status === "PRIMARY").length, backupCount: candidates.filter((candidate) => candidate.status === "BACKUP").length },
+          after: { primaryCount: primaryCandidates.length, backupCount: backupCandidates.length, assignmentMode: requirement.assignmentMode },
+        });
+      }
     });
   }
 
   return prisma.requirementCandidate.findMany({
   where: {
     requirementId,
+    ...(miniAdminScope ? {
+      requirement: miniAdminScope.requirementScope,
+      ...(miniAdminScope.workerScope ? { workerProfile: miniAdminScope.workerScope } : {}),
+    } : {}),
   },
 
   select: {
@@ -324,12 +370,16 @@ export const assignRequirementWorker = async (
   workerProfileId: string,
   userId: string,
   isAdmin = false,
-  replacementRequestId?: string
+  replacementRequestId?: string,
+  miniAdminScope?: MiniAdminRequirementScope
 ) => {
+  if (miniAdminScope && (!miniAdminScope.actorId || !miniAdminScope.workerScope)) {
+    throw new Error("Requirement scope, worker scope, and audit actor are required.");
+  }
   const isReplacement = Boolean(replacementRequestId);
-  const requirement = await prisma.requirement.findUnique({
-    where: { id: requirementId },
-  });
+  const requirement = miniAdminScope
+    ? await prisma.requirement.findFirst({ where: { AND: [{ id: requirementId }, miniAdminScope.requirementScope] } })
+    : await prisma.requirement.findUnique({ where: { id: requirementId } });
 
   if (!requirement) {
     throw new Error("Requirement not found");
@@ -358,21 +408,29 @@ export const assignRequirementWorker = async (
     );
   }
 
-  const candidate = await prisma.requirementCandidate.findUnique({
-    where: {
-      requirementId_workerProfileId: { requirementId, workerProfileId },
-    },
-    include: {
-      workerProfile: {
-        include: {
-          user: { select: { id: true, name: true, phone: true } },
-          locations: {
-            orderBy: [{ isPrimary: "desc" }, { city: "asc" }],
-          },
-        },
+  const candidateInclude = {
+    workerProfile: {
+      include: {
+        user: { select: { id: true, name: true, phone: true } },
+        locations: { orderBy: [{ isPrimary: "desc" }, { city: "asc" }] },
       },
     },
-  });
+  } satisfies Prisma.RequirementCandidateInclude;
+  const candidate = miniAdminScope
+    ? await prisma.requirementCandidate.findFirst({
+        where: {
+          AND: [
+            { requirementId, workerProfileId },
+            { requirement: miniAdminScope.requirementScope },
+            { workerProfile: miniAdminScope.workerScope },
+          ],
+        },
+        include: candidateInclude,
+      })
+    : await prisma.requirementCandidate.findUnique({
+        where: { requirementId_workerProfileId: { requirementId, workerProfileId } },
+        include: candidateInclude,
+      });
 
   if (!candidate) {
     throw new Error(
@@ -449,19 +507,26 @@ export const assignRequirementWorker = async (
     // Lock the requirement row so concurrent offer and acceptance requests
     // see the same active-slot count.
     const locked = await tx.requirement.updateMany({
-      where: {
-        id: requirementId,
-        status: { in: [...allowedRequirementStatuses] },
-      },
+      where: miniAdminScope
+        ? { AND: [{ id: requirementId, status: { in: [...allowedRequirementStatuses] } }, miniAdminScope.requirementScope] }
+        : { id: requirementId, status: { in: [...allowedRequirementStatuses] } },
       data: { updatedAt: new Date() },
     });
     if (locked.count !== 1) {
       throw new Error("Requirement is no longer available for assignment");
     }
 
-    const freshCandidate = await tx.requirementCandidate.findUnique({
-      where: { id: candidate.id },
-    });
+    const freshCandidate = miniAdminScope
+      ? await tx.requirementCandidate.findFirst({
+          where: {
+            AND: [
+              { id: candidate.id },
+              { requirement: miniAdminScope.requirementScope },
+              { workerProfile: miniAdminScope.workerScope },
+            ],
+          },
+        })
+      : await tx.requirementCandidate.findUnique({ where: { id: candidate.id } });
     if (
       !freshCandidate ||
       !ASSIGNABLE_CANDIDATE_STATUSES.includes(freshCandidate.status as never)
@@ -478,13 +543,16 @@ export const assignRequirementWorker = async (
 
     // Recheck and lock the candidate worker inside the same transaction so
     // an offer cannot be sent after another workflow has claimed the worker.
+    const workerLockWhere: Prisma.WorkerProfileWhereInput = {
+      id: freshCandidate.workerProfileId,
+      isVerified: true,
+      isSuspended: false,
+      isAvailable: true,
+    };
     const workerLock = await tx.workerProfile.updateMany({
-      where: {
-        id: freshCandidate.workerProfileId,
-        isVerified: true,
-        isSuspended: false,
-        isAvailable: true,
-      },
+      where: miniAdminScope
+        ? { AND: [workerLockWhere, miniAdminScope.workerScope] }
+        : workerLockWhere,
       data: { updatedAt: new Date() },
     });
     if (workerLock.count !== 1) {
@@ -523,6 +591,7 @@ export const assignRequirementWorker = async (
           replacementCandidateId: null,
           currentAssignmentCandidate: {
             status: "ASSIGNED",
+            ...(miniAdminScope ? { workerProfile: miniAdminScope.workerScope } : {}),
             replacementRequestsCurrent: {
               none: { status: "RESOLVED" },
             },
@@ -544,6 +613,7 @@ export const assignRequirementWorker = async (
         requirementId,
         status: "ASSIGNED",
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
+        ...(miniAdminScope ? { requirement: miniAdminScope.requirementScope, workerProfile: miniAdminScope.workerScope } : {}),
       },
       select: { id: true },
     });
@@ -558,6 +628,7 @@ export const assignRequirementWorker = async (
       where: {
         id: freshCandidate.id,
         status: { in: [...ASSIGNABLE_CANDIDATE_STATUSES] },
+        ...(miniAdminScope ? { requirement: miniAdminScope.requirementScope, workerProfile: miniAdminScope.workerScope } : {}),
       },
       data: {
         status: "OFFERED",
@@ -590,11 +661,32 @@ export const assignRequirementWorker = async (
       }
     }
 
+    if (miniAdminScope) {
+      await recordMiniAdminAction(
+        tx,
+        miniAdminScope.actorId,
+        "REQUIREMENT_WORKER_OFFERED",
+        "REQUIREMENT_CANDIDATE",
+        freshCandidate.id,
+        null,
+        {
+          requirementId,
+          workerProfileId: freshCandidate.workerProfileId,
+          before: { candidateStatus: freshCandidate.status },
+          after: { candidateStatus: "OFFERED" },
+          ...(replacementRequestId ? { replacementRequestId } : {}),
+        }
+      );
+    }
+
     return freshCandidate.id;
   });
 
-  return prisma.requirementCandidate.findUnique({
-    where: { id: result },
+  const candidateScope = miniAdminScope
+    ? { AND: [{ id: result }, { requirement: miniAdminScope.requirementScope }, { workerProfile: miniAdminScope.workerScope }] }
+    : { id: result };
+  return prisma.requirementCandidate.findFirst({
+    where: candidateScope,
     select: {
       id: true,
       requirementId: true,
@@ -618,11 +710,15 @@ export const requestAssignmentReplacement = async (
   candidateId: string,
   userId: string,
   reason: string,
-  isAdmin = false
+  isAdmin = false,
+  miniAdminScope?: MiniAdminRequirementScope
 ) => {
-  const requirement = await prisma.requirement.findUnique({
-    where: { id: requirementId },
-  });
+  if (miniAdminScope && (!miniAdminScope.actorId || !miniAdminScope.workerScope)) {
+    throw new Error("Requirement scope, worker scope, and audit actor are required.");
+  }
+  const requirement = miniAdminScope
+    ? await prisma.requirement.findFirst({ where: { AND: [{ id: requirementId }, miniAdminScope.requirementScope] } })
+    : await prisma.requirement.findUnique({ where: { id: requirementId } });
   if (!requirement) throw new Error("Requirement not found");
   await assertRequirementOwner(userId, requirement, isAdmin);
 
@@ -633,10 +729,9 @@ export const requestAssignmentReplacement = async (
 
   return prisma.$transaction(async (tx) => {
     const locked = await tx.requirement.updateMany({
-      where: {
-        id: requirementId,
-        status: { in: [...ACTIVE_REQUIREMENT_STATUSES] },
-      },
+      where: miniAdminScope
+        ? { AND: [{ id: requirementId, status: { in: [...ACTIVE_REQUIREMENT_STATUSES] } }, miniAdminScope.requirementScope] }
+        : { id: requirementId, status: { in: [...ACTIVE_REQUIREMENT_STATUSES] } },
       data: { updatedAt: new Date() },
     });
     if (locked.count !== 1) {
@@ -647,6 +742,7 @@ export const requestAssignmentReplacement = async (
       where: {
         id: candidateId,
         requirementId,
+        ...(miniAdminScope ? { requirement: miniAdminScope.requirementScope, workerProfile: miniAdminScope.workerScope } : {}),
         status: "ASSIGNED",
         replacementRequestsCurrent: {
           none: { status: { in: ["OPEN", "OFFERED", "RESOLVED"] } },
@@ -658,7 +754,7 @@ export const requestAssignmentReplacement = async (
       throw new Error("Only an active confirmed assignment can be replaced");
     }
 
-    return tx.replacementRequest.create({
+    const request = await tx.replacementRequest.create({
       data: {
         requirementId,
         currentAssignmentCandidateId: currentAssignment.id,
@@ -674,6 +770,18 @@ export const requestAssignmentReplacement = async (
         },
       },
     });
+    if (miniAdminScope) {
+      await recordMiniAdminAction(
+        tx,
+        miniAdminScope.actorId,
+        "ASSIGNMENT_REPLACEMENT_REQUESTED",
+        "REPLACEMENT_REQUEST",
+        request.id,
+        normalizedReason,
+        { requirementId, currentAssignmentCandidateId: currentAssignment.id, after: { status: "OPEN" } }
+      );
+    }
+    return request;
   });
 };
 
@@ -681,20 +789,23 @@ export const cancelAssignmentReplacement = async (
   requirementId: string,
   replacementRequestId: string,
   userId: string,
-  isAdmin = false
+  isAdmin = false,
+  miniAdminScope?: MiniAdminRequirementScope
 ) => {
-  const requirement = await prisma.requirement.findUnique({
-    where: { id: requirementId },
-  });
+  if (miniAdminScope && (!miniAdminScope.actorId || !miniAdminScope.workerScope)) {
+    throw new Error("Requirement scope, worker scope, and audit actor are required.");
+  }
+  const requirement = miniAdminScope
+    ? await prisma.requirement.findFirst({ where: { AND: [{ id: requirementId }, miniAdminScope.requirementScope] } })
+    : await prisma.requirement.findUnique({ where: { id: requirementId } });
   if (!requirement) throw new Error("Requirement not found");
   await assertRequirementOwner(userId, requirement, isAdmin);
 
   return prisma.$transaction(async (tx) => {
     const locked = await tx.requirement.updateMany({
-      where: {
-        id: requirementId,
-        status: { in: [...ACTIVE_REQUIREMENT_STATUSES] },
-      },
+      where: miniAdminScope
+        ? { AND: [{ id: requirementId, status: { in: [...ACTIVE_REQUIREMENT_STATUSES] } }, miniAdminScope.requirementScope] }
+        : { id: requirementId, status: { in: [...ACTIVE_REQUIREMENT_STATUSES] } },
       data: { updatedAt: new Date() },
     });
     if (locked.count !== 1) {
@@ -706,8 +817,16 @@ export const cancelAssignmentReplacement = async (
         id: replacementRequestId,
         requirementId,
         status: { in: ["OPEN", "OFFERED"] },
+        ...(miniAdminScope ? {
+          requirement: miniAdminScope.requirementScope,
+          currentAssignmentCandidate: { workerProfile: miniAdminScope.workerScope },
+          OR: [
+            { replacementCandidateId: null },
+            { replacementCandidate: { workerProfile: miniAdminScope.workerScope } },
+          ],
+        } : {}),
       },
-      select: { id: true, replacementCandidateId: true },
+      select: { id: true, replacementCandidateId: true, status: true },
     });
     if (!request) throw new Error("Replacement request is no longer open");
 
@@ -715,6 +834,14 @@ export const cancelAssignmentReplacement = async (
       where: {
         id: request.id,
         status: { in: ["OPEN", "OFFERED"] },
+        ...(miniAdminScope ? {
+          requirement: miniAdminScope.requirementScope,
+          currentAssignmentCandidate: { workerProfile: miniAdminScope.workerScope },
+          OR: [
+            { replacementCandidateId: null },
+            { replacementCandidate: { workerProfile: miniAdminScope.workerScope } },
+          ],
+        } : {}),
       },
       data: { status: "CANCELLED" },
     });
@@ -727,9 +854,25 @@ export const cancelAssignmentReplacement = async (
         where: {
           id: request.replacementCandidateId,
           status: "OFFERED",
+          ...(miniAdminScope ? {
+            requirement: miniAdminScope.requirementScope,
+            workerProfile: miniAdminScope.workerScope,
+          } : {}),
         },
         data: { status: "EXPIRED", expiredAt: new Date() },
       });
+    }
+
+    if (miniAdminScope) {
+      await recordMiniAdminAction(
+        tx,
+        miniAdminScope.actorId,
+        "ASSIGNMENT_REPLACEMENT_CANCELLED",
+        "REPLACEMENT_REQUEST",
+        request.id,
+        null,
+        { requirementId, replacementCandidateId: request.replacementCandidateId, before: { status: request.status }, after: { status: "CANCELLED" } }
+      );
     }
 
     return tx.replacementRequest.findUnique({

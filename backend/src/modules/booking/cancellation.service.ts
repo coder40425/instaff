@@ -1,7 +1,9 @@
 import prisma from "../../config/prisma";
+import { Prisma } from "@prisma/client";
 import { releaseWorkerAvailabilityIfIdle } from "../matching/assignment.service";
+import { recordMiniAdminAction } from "../audit/activity-log.service";
 
-export type BookingCancellationRole = "CUSTOMER" | "WORKER" | "ADMIN";
+export type BookingCancellationRole = "CUSTOMER" | "WORKER" | "ADMIN" | "MINI_ADMIN";
 
 type BookingCancellationActor = {
   role: BookingCancellationRole;
@@ -86,20 +88,25 @@ const assertCancellationAllowed = (
 export const cancelBookingWithRole = async (
   bookingId: string,
   actor: BookingCancellationActor,
-  reason: unknown
+  reason: unknown,
+  options?: { scope?: Prisma.BookingWhereInput; auditActorId?: string }
 ) => {
   const cancellationReason = normalizeCancellationReason(reason);
+  if (actor.role === "MINI_ADMIN" && (!options?.scope || !options.auditActorId)) {
+    throw new BookingCancellationError("A territory scope and audit actor are required", 403);
+  }
 
   return prisma.$transaction(async (tx) => {
-    const booking = await tx.booking.findUnique({ where: { id: bookingId } });
+    const booking = options?.scope
+      ? await tx.booking.findFirst({ where: { AND: [{ id: bookingId }, options.scope] } })
+      : await tx.booking.findUnique({ where: { id: bookingId } });
     if (!booking) {
-      throw new BookingCancellationError("Booking not found", 404);
+      throw new BookingCancellationError(actor.role === "MINI_ADMIN" ? "Booking not found in assigned territory" : "Booking not found", 404);
     }
 
     assertCancellationAllowed(booking, actor);
 
-    const cancelled = await tx.booking.updateMany({
-      where: {
+    const updateWhere: Prisma.BookingWhereInput = {
         id: bookingId,
         ...(actor.role === "CUSTOMER" ? { customerId: actor.userId } : {}),
         ...(actor.role === "WORKER" ? { workerId: actor.userId } : {}),
@@ -107,7 +114,9 @@ export const cancelBookingWithRole = async (
           actor.role === "WORKER"
             ? "ACCEPTED"
             : { notIn: ["COMPLETED", "CANCELLED"] },
-      },
+    };
+    const cancelled = await tx.booking.updateMany({
+      where: options?.scope ? { AND: [updateWhere, options.scope] } : updateWhere,
       data: {
         status: "CANCELLED",
         cancelledAt: new Date(),
@@ -117,11 +126,11 @@ export const cancelBookingWithRole = async (
     });
 
     if (cancelled.count !== 1) {
-      const currentBooking = await tx.booking.findUnique({
-        where: { id: bookingId },
-      });
+      const currentBooking = options?.scope
+        ? await tx.booking.findFirst({ where: { AND: [{ id: bookingId }, options.scope] } })
+        : await tx.booking.findUnique({ where: { id: bookingId } });
       if (!currentBooking) {
-        throw new BookingCancellationError("Booking not found", 404);
+        throw new BookingCancellationError(actor.role === "MINI_ADMIN" ? "Booking not found in assigned territory" : "Booking not found", 404);
       }
 
       assertCancellationAllowed(currentBooking, actor);
@@ -137,6 +146,17 @@ export const cancelBookingWithRole = async (
     });
 
     await releaseWorkerAvailabilityIfIdle(tx, booking.workerId);
+    if (actor.role === "MINI_ADMIN" && options?.auditActorId) {
+      await recordMiniAdminAction(
+        tx,
+        options.auditActorId,
+        "BOOKING_CANCELLED",
+        "BOOKING",
+        bookingId,
+        cancellationReason,
+        { before: { status: booking.status, workerId: booking.workerId }, after: { status: "CANCELLED", workerId: booking.workerId } }
+      );
+    }
     return tx.booking.findUniqueOrThrow({ where: { id: bookingId } });
   });
 };

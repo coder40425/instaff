@@ -9,6 +9,7 @@ const actorLabels: Record<string, string> = {
   CUSTOMER: 'Customer',
   WORKER: 'Worker',
   ADMIN: 'Admin',
+  MINI_ADMIN: 'Mini Admin',
 };
 
 export default function BookingCancellationDetails({

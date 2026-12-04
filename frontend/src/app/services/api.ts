@@ -22,6 +22,17 @@ import type {
   CrmRequirementPipeline,
   CrmRequirementListItem,
   CreateBookingRequest,
+  MiniAdminAccount,
+  MiniAdminTerritory,
+  MiniAdminDashboardData,
+  MiniAdminWorker,
+  MiniAdminBooking,
+  MiniAdminRequirement,
+  MiniAdminRequirementDetail,
+  MiniAdminAuditResponse,
+  MiniAdminPartnerSummary,
+  MiniAdminReplacementCandidate,
+  MiniAdminComplaint,
 } from '../types';
 import type { AdminPartnerProfile, AdminPartnerVerificationDetails } from '../types/partner';
 
@@ -65,6 +76,144 @@ export const authService = {
   },
   register: async (data: RegisterRequest): Promise<AuthResponse> => {
     const response = await api.post('/auth/register', data);
+    return response.data.data;
+  },
+};
+
+export const miniAdminService = {
+  validateInvitation: async (token: string): Promise<{ name: string }> => {
+    const response = await api.post('/auth/mini-admin/invitations/validate', { token });
+    return response.data.data;
+  },
+  acceptInvitation: async (token: string, password: string): Promise<AuthResponse> => {
+    const response = await api.post('/auth/mini-admin/invitations/accept', { token, password });
+    return response.data.data;
+  },
+  getDashboard: async (): Promise<MiniAdminDashboardData> => {
+    const response = await api.get('/mini-admin/me');
+    return response.data.data;
+  },
+  getWorkers: async (status: 'all' | 'pending' | 'verified' | 'rejected' | 'suspended' = 'all'): Promise<MiniAdminWorker[]> => {
+    const response = await api.get('/mini-admin/workers', { params: { status } });
+    return response.data.data;
+  },
+  getPendingWorkers: async (): Promise<MiniAdminWorker[]> => {
+    const response = await api.get('/mini-admin/workers/pending');
+    return response.data.data;
+  },
+  getWorker: async (userId: string): Promise<MiniAdminWorker> => {
+    const response = await api.get(`/mini-admin/workers/${userId}`);
+    return response.data.data;
+  },
+  approveWorker: async (userId: string): Promise<MiniAdminWorker> => {
+    const response = await api.patch(`/mini-admin/workers/${userId}/approve`);
+    return response.data.data;
+  },
+  rejectWorker: async (userId: string, reason: string): Promise<MiniAdminWorker> => {
+    const response = await api.patch(`/mini-admin/workers/${userId}/reject`, { reason });
+    return response.data.data;
+  },
+  suspendWorker: async (userId: string, reason: string): Promise<MiniAdminWorker> => {
+    const response = await api.patch(`/mini-admin/workers/${userId}/suspend`, { reason });
+    return response.data.data;
+  },
+  reactivateWorker: async (userId: string): Promise<MiniAdminWorker> => {
+    const response = await api.patch(`/mini-admin/workers/${userId}/reactivate`);
+    return response.data.data;
+  },
+  getPartners: async (): Promise<MiniAdminPartnerSummary[]> => {
+    const response = await api.get('/mini-admin/partners');
+    return response.data.data;
+  },
+  getComplaints: async (): Promise<MiniAdminComplaint[]> => {
+    const response = await api.get('/mini-admin/complaints');
+    return response.data.data;
+  },
+  resolveComplaint: async (complaintId: string, adminNotes?: string) => {
+    const response = await api.patch(`/mini-admin/complaints/${complaintId}/resolve`, { adminNotes });
+    return response.data.data;
+  },
+  rejectComplaint: async (complaintId: string, adminNotes?: string) => {
+    const response = await api.patch(`/mini-admin/complaints/${complaintId}/reject`, { adminNotes });
+    return response.data.data;
+  },
+  getPartnerDetails: async (partnerProfileId: string): Promise<AdminPartnerVerificationDetails> => {
+    const response = await api.get(`/mini-admin/partners/${partnerProfileId}/verification`);
+    return response.data.data;
+  },
+  setPartnerStatus: async (partnerProfileId: string, action: 'approve' | 'reject' | 'suspend' | 'reactivate') => {
+    const response = await api.patch(`/mini-admin/partners/${partnerProfileId}/status`, { action });
+    return response.data.data;
+  },
+  approvePartnerSubmission: async (partnerId: string, submissionId: string) => {
+    const response = await api.patch(`/mini-admin/partners/${partnerId}/submissions/${submissionId}/approve`);
+    return response.data.data;
+  },
+  rejectPartnerSubmission: async (partnerId: string, submissionId: string, reason: string) => {
+    const response = await api.patch(`/mini-admin/partners/${partnerId}/submissions/${submissionId}/reject`, { reason });
+    return response.data.data;
+  },
+  approvePartnerDocument: async (partnerId: string, documentId: string) => {
+    const response = await api.patch(`/mini-admin/partners/${partnerId}/documents/${documentId}/approve`);
+    return response.data.data;
+  },
+  rejectPartnerDocument: async (partnerId: string, documentId: string, reason: string) => {
+    const response = await api.patch(`/mini-admin/partners/${partnerId}/documents/${documentId}/reject`, { reason });
+    return response.data.data;
+  },
+  getBookings: async (): Promise<MiniAdminBooking[]> => {
+    const response = await api.get('/mini-admin/bookings');
+    return response.data.data;
+  },
+  getBooking: async (bookingId: string): Promise<MiniAdminBooking> => {
+    const response = await api.get(`/mini-admin/bookings/${bookingId}`);
+    return response.data.data;
+  },
+  forceCompleteBooking: async (bookingId: string): Promise<MiniAdminBooking> => {
+    const response = await api.patch(`/mini-admin/bookings/${bookingId}/complete`);
+    return response.data.data;
+  },
+  cancelBooking: async (bookingId: string, reason: string): Promise<MiniAdminBooking> => {
+    const response = await api.patch(`/mini-admin/bookings/${bookingId}/cancel`, { reason });
+    return response.data.data;
+  },
+  getReplacementCandidates: async (bookingId: string): Promise<MiniAdminReplacementCandidate[]> => {
+    const response = await api.get(`/mini-admin/bookings/${bookingId}/replacement-candidates`);
+    return response.data.data;
+  },
+  reassignBooking: async (bookingId: string, newWorkerId: string): Promise<MiniAdminBooking> => {
+    const response = await api.patch(`/mini-admin/bookings/${bookingId}/reassign`, { newWorkerId });
+    return response.data.data;
+  },
+  getRequirements: async (): Promise<MiniAdminRequirement[]> => {
+    const response = await api.get('/mini-admin/requirements');
+    return response.data.data;
+  },
+  getRequirement: async (requirementId: string): Promise<MiniAdminRequirementDetail> => {
+    const response = await api.get(`/mini-admin/requirements/${requirementId}`);
+    return response.data.data;
+  },
+  generateRequirementMatches: async (requirementId: string) => {
+    const response = await api.post(`/mini-admin/requirements/${requirementId}/match`);
+    return response.data.data;
+  },
+  buildAssignmentPool: async (requirementId: string) => {
+    const response = await api.post(`/mini-admin/requirements/${requirementId}/assignment-pool`);
+    return response.data.data;
+  },
+  offerRequirementWorker: async (requirementId: string, workerProfileId: string, replacementRequestId?: string) => {
+    const response = await api.post(`/mini-admin/requirements/${requirementId}/assign`, {
+      workerProfileId,
+      ...(replacementRequestId ? { replacementRequestId } : {}),
+    });
+    return response.data.data;
+  },
+  requestAssignmentReplacement: async (requirementId: string, candidateId: string, reason: string) => {
+    const response = await api.post(`/mini-admin/requirements/${requirementId}/candidates/${candidateId}/replacements`, { reason });
+    return response.data.data;
+  },
+  cancelAssignmentReplacement: async (requirementId: string, replacementRequestId: string) => {
+    const response = await api.patch(`/mini-admin/requirements/${requirementId}/replacements/${replacementRequestId}/cancel`);
     return response.data.data;
   },
 };
@@ -339,6 +488,45 @@ export const complaintService = {
 };
 
 export const adminService = {
+  getMiniAdminAuditLogs: async (params: {
+    miniAdminId?: string;
+    action?: string;
+    entityType?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    page?: number;
+    limit?: number;
+  } = {}): Promise<MiniAdminAuditResponse> => {
+    const r = await api.get('/admin/activity-logs/mini-admins', { params });
+    return r.data.data;
+  },
+  getMiniAdminTerritories: async (): Promise<MiniAdminTerritory[]> => {
+    const r = await api.get('/admin/mini-admins/territories');
+    return r.data.data;
+  },
+  createTerritory: async (data: { name: string; city: string; state: string }): Promise<MiniAdminTerritory> => {
+    const r = await api.post('/admin/mini-admins/territories', data);
+    return r.data.data;
+  },
+  setTerritoryActive: async (territoryId: string, isActive: boolean): Promise<MiniAdminTerritory> => {
+    const r = await api.patch(`/admin/mini-admins/territories/${territoryId}/status`, { isActive });
+    return r.data.data;
+  },
+  getMiniAdmins: async (): Promise<MiniAdminAccount[]> => {
+    const r = await api.get('/admin/mini-admins');
+    return r.data.data;
+  },
+  createMiniAdmin: async (data: { name: string; phone: string; email: string; territoryIds: string[] }): Promise<MiniAdminAccount> => {
+    const r = await api.post('/admin/mini-admins', data);
+    return r.data.data;
+  },
+  updateMiniAdminTerritories: async (userId: string, territoryIds: string[]): Promise<MiniAdminAccount> => {
+    const r = await api.put(`/admin/mini-admins/${userId}/territories`, { territoryIds });
+    return r.data.data;
+  },
+  deactivateMiniAdmin: async (userId: string): Promise<void> => {
+    await api.patch(`/admin/mini-admins/${userId}/deactivate`);
+  },
   getAnalytics:      async () => { const r = await api.get('/admin/analytics');       return r.data.data; },
   getPendingPartners: async (): Promise<AdminPartnerProfile[]> => { const r = await api.get('/admin/partners/pending'); return r.data.data; },
   getAllPartners:    async (): Promise<AdminPartnerProfile[]> => { const r = await api.get('/admin/partners'); return r.data.data; },

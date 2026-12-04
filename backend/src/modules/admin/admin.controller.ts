@@ -9,7 +9,7 @@ import {
   rejectPartnerDocument as rejectPartnerDocumentReview,
   getPendingWorkers, approveWorker, rejectWorker, suspendWorker, reactivateWorker,
   getAllBookings, getAnalytics, reassignBooking, forceCompleteBooking, forceCancelBooking,
-  getReplacementCandidates,
+  getReplacementCandidates, getMiniAdminAuditLogs,
   getPlatformPaymentInfo, upsertPlatformPaymentInfo,
   getAllWorkerWallets, settleWorkerWallet, getWorkerWalletById,
 } from "./admin.service";
@@ -159,6 +159,31 @@ export const analytics = async (req: AuthRequest, res: Response) => {
     const result = await getAnalytics();
     res.json({ success: true, data: result });
   } catch (error: any) { res.status(400).json({ success: false, message: error.message }); }
+};
+
+export const miniAdminAuditLogs = async (req: AuthRequest, res: Response) => {
+  const readText = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+  const pageValue = req.query.page === undefined ? 1 : Number(req.query.page);
+  const limitValue = req.query.limit === undefined ? 50 : Number(req.query.limit);
+  if (!Number.isInteger(pageValue) || pageValue < 1 || !Number.isInteger(limitValue) || limitValue < 1 || limitValue > 100) {
+    return res.status(400).json({ success: false, message: "Invalid audit log pagination." });
+  }
+
+  try {
+    const data = await getMiniAdminAuditLogs({
+      miniAdminId: readText(req.query.miniAdminId),
+      action: readText(req.query.action),
+      entityType: readText(req.query.entityType),
+      dateFrom: readText(req.query.dateFrom),
+      dateTo: readText(req.query.dateTo),
+      page: pageValue,
+      limit: limitValue,
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unable to load Mini Admin activity.";
+    return res.status(400).json({ success: false, message });
+  }
 };
 
 export const forceCompleteBookingHandler = async (req: AuthRequest, res: Response) => {
