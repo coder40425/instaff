@@ -40,7 +40,128 @@ function mapProfileData(data: any, includeLegacyLocation = true) {
 }
 
 const normalizeLocationPart = (value: string | null | undefined) =>
-  value?.trim().toLocaleLowerCase() ?? "";
+  value?.trim().toLowerCase() ?? "";
+
+type WorkerLocationInput = {
+  city: string;
+  state?: string;
+  latitude?: number;
+  longitude?: number;
+  isPrimary?: boolean;
+};
+
+const normalizeWorkerLocationInputs = (
+  locations: WorkerLocationInput[],
+  makeFirstPrimaryWhenMissing = true,
+) => {
+  const seen = new Set<string>();
+  const hasExplicitClassification = locations.some(
+    (location) => location.isPrimary !== undefined,
+  );
+
+  const normalizedLocations = locations.map((location) => {
+    const city = location.city.trim();
+    const state = location.state?.trim() || null;
+    if (!city) throw new Error("City is required");
+
+    const key = `${normalizeLocationPart(city)}\u0000${normalizeLocationPart(state)}`;
+    if (seen.has(key)) throw new Error("This worker location already exists");
+    seen.add(key);
+
+    return {
+      city,
+      state,
+      latitude: location.latitude ?? null,
+      longitude: location.longitude ?? null,
+      isPrimary: location.isPrimary === true,
+    };
+  });
+
+  if (
+    makeFirstPrimaryWhenMissing &&
+    !hasExplicitClassification &&
+    normalizedLocations.length > 0
+  ) {
+    normalizedLocations[0].isPrimary = true;
+  }
+
+  return normalizedLocations;
+};
+
+const addWorkerLocationsToProfile = async (
+  tx: Prisma.TransactionClient,
+  profile: {
+    id: string;
+    city: string | null;
+    state: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  },
+  inputs: WorkerLocationInput[],
+) => {
+  let existingLocations = await tx.workerLocation.findMany({
+    where: { workerProfileId: profile.id },
+  });
+
+  if (existingLocations.length === 0 && profile.city?.trim()) {
+    const legacyLocation = await tx.workerLocation.create({
+      data: {
+        workerProfileId: profile.id,
+        city: profile.city.trim(),
+        state: profile.state,
+        latitude: profile.latitude,
+        longitude: profile.longitude,
+        isPrimary: true,
+      },
+    });
+    existingLocations = [legacyLocation];
+  }
+
+  const requestedLocations = normalizeWorkerLocationInputs(
+    inputs,
+    existingLocations.length === 0,
+  );
+
+  for (const requested of requestedLocations) {
+    const duplicate = existingLocations.some((location) =>
+      normalizeLocationPart(location.city) === normalizeLocationPart(requested.city) &&
+      normalizeLocationPart(location.state) === normalizeLocationPart(requested.state)
+    );
+    if (duplicate) throw new Error("This worker location already exists");
+  }
+
+  const hadExistingLocations = existingLocations.length > 0;
+
+  let representativeLocation: {
+    city: string;
+    state: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  } | null = null;
+
+  for (const location of requestedLocations) {
+    const created = await tx.workerLocation.create({
+      data: {
+        ...location,
+        workerProfileId: profile.id,
+      },
+    });
+    if (location.isPrimary) representativeLocation = created;
+    else if (!representativeLocation) representativeLocation = created;
+  }
+
+  if (representativeLocation && (!hadExistingLocations || requestedLocations.some((location) => location.isPrimary))) {
+    await tx.workerProfile.update({
+      where: { id: profile.id },
+      data: {
+        city: representativeLocation.city,
+        state: representativeLocation.state,
+        latitude: representativeLocation.latitude,
+        longitude: representativeLocation.longitude,
+      },
+    });
+  }
+};
 
 const syncLegacyLocationInput = async (
   tx: Prisma.TransactionClient,
@@ -123,27 +244,26 @@ const syncLegacyLocationInput = async (
       : matchingLocation?.longitude ?? (sameAsLegacy ? profile.longitude : null),
   };
 
-  await tx.workerLocation.updateMany({
-    where: { workerProfileId: profile.id, isPrimary: true },
-    data: { isPrimary: false },
-  });
-
-  const primaryLocation = matchingLocation
+  const representativeLocation = matchingLocation
     ? await tx.workerLocation.update({
         where: { id: matchingLocation.id },
-        data: { ...locationData, isPrimary: true },
+        data: locationData,
       })
     : await tx.workerLocation.create({
-        data: { ...locationData, workerProfileId: profile.id, isPrimary: true },
+        data: {
+          ...locationData,
+          workerProfileId: profile.id,
+          isPrimary: locations.length === 0,
+        },
       });
 
   await tx.workerProfile.update({
     where: { id: profile.id },
     data: {
-      city: primaryLocation.city,
-      state: primaryLocation.state,
-      latitude: primaryLocation.latitude,
-      longitude: primaryLocation.longitude,
+      city: representativeLocation.city,
+      state: representativeLocation.state,
+      latitude: representativeLocation.latitude,
+      longitude: representativeLocation.longitude,
     },
   });
 };
@@ -184,36 +304,51 @@ export const createWorkerProfile = async (userId: string, data: any) => {
   if (!data.aadhaarNumber) throw new Error("Aadhaar number is required");
   if (!data.skillIds || data.skillIds.length === 0) throw new Error("At least one skill is required");
 
-  const profile = await prisma.workerProfile.create({
-    data: {
-      userId,
-      aadhaarNumber:  data.aadhaarNumber as string,
-      experience:     data.experience    ?? 0,
-      expectedSalary: data.expectedSalary ?? 0,
-      ...mapProfileData(data),
-      ...(data.city?.trim() && {
-        locations: {
-          create: {
-            city: data.city.trim(),
-            state: data.state?.trim() || null,
-            latitude: data.latitude ?? null,
-            longitude: data.longitude ?? null,
+  const locations = normalizeWorkerLocationInputs(
+    data.locations?.length
+      ? data.locations
+      : data.city?.trim()
+        ? [{
+            city: data.city,
+            state: data.state,
+            latitude: data.latitude,
+            longitude: data.longitude,
             isPrimary: true,
-          },
-        },
-      }),
-    },
-  });
+          }]
+        : [],
+  );
+  const representativeLocation = locations.find((location) => location.isPrimary) ?? locations[0];
 
-  await prisma.workerSkill.createMany({
-    data: (data.skillIds as string[]).map((subCategoryId: string) => ({
-      workerProfileId: profile.id,
-      subCategoryId,
-    })),
-    skipDuplicates: true,
-  });
+  return prisma.$transaction(async (tx) => {
+    const profile = await tx.workerProfile.create({
+      data: {
+        userId,
+        aadhaarNumber: data.aadhaarNumber as string,
+        experience: data.experience ?? 0,
+        expectedSalary: data.expectedSalary ?? 0,
+        ...mapProfileData(data),
+        ...(representativeLocation && {
+          city: representativeLocation.city,
+          state: representativeLocation.state,
+          latitude: representativeLocation.latitude,
+          longitude: representativeLocation.longitude,
+        }),
+        ...(locations.length > 0 && {
+          locations: { create: locations },
+        }),
+      },
+    });
 
-  return prisma.workerProfile.findUnique({ where: { id: profile.id }, include: workerInclude });
+    await tx.workerSkill.createMany({
+      data: (data.skillIds as string[]).map((subCategoryId: string) => ({
+        workerProfileId: profile.id,
+        subCategoryId,
+      })),
+      skipDuplicates: true,
+    });
+
+    return tx.workerProfile.findUnique({ where: { id: profile.id }, include: workerInclude });
+  });
 };
 
 export const getWorkerProfile = async (userId: string) => {
@@ -307,13 +442,8 @@ export const addWorkerLocation = async (
       existingLocations = [legacyLocation];
     }
 
-    const shouldBePrimary = data.isPrimary === true || existingLocations.length === 0;
-    if (shouldBePrimary) {
-      await tx.workerLocation.updateMany({
-        where: { workerProfileId: profile.id },
-        data: { isPrimary: false },
-      });
-    }
+    const hadExistingLocations = existingLocations.length > 0;
+    const shouldBePrimary = data.isPrimary ?? !hadExistingLocations;
 
     const location = await tx.workerLocation.create({
       data: {
@@ -326,7 +456,7 @@ export const addWorkerLocation = async (
       },
     });
 
-    if (shouldBePrimary) {
+    if (shouldBePrimary || !hadExistingLocations) {
       await tx.workerProfile.update({
         where: { id: profile.id },
         data: {
@@ -345,48 +475,54 @@ export const addWorkerLocation = async (
 export const deleteWorkerLocation = async (
   userId: string,
   locationId: string
-) => {
-  const profile = await prisma.workerProfile.findUnique({
-    where: {
-      userId,
-    },
-    select: {
-      id: true,
-    },
+) => prisma.$transaction(async (tx) => {
+  const profile = await tx.workerProfile.findUnique({
+    where: { userId },
+    select: { id: true, city: true, state: true, latitude: true, longitude: true },
   });
+  if (!profile) throw new Error("Worker profile not found");
 
-  if (!profile) {
-    throw new Error("Worker profile not found");
+  const location = await tx.workerLocation.findFirst({
+    where: { id: locationId, workerProfileId: profile.id },
+  });
+  if (!location) throw new Error("Location not found");
+
+  const locations = await tx.workerLocation.findMany({
+    where: { workerProfileId: profile.id },
+    orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+  });
+  if (locations.length <= 1) {
+    throw new Error("At least one work location must remain on your profile");
   }
 
-  const location =
-    await prisma.workerLocation.findFirst({
-      where: {
-        id: locationId,
-        workerProfileId: profile.id,
+  const wasLegacyRepresentative =
+    normalizeLocationPart(profile.city) === normalizeLocationPart(location.city) &&
+    normalizeLocationPart(profile.state) === normalizeLocationPart(location.state);
+  const replacementRepresentative = locations.find(
+    (candidate) => candidate.id !== locationId && candidate.isPrimary,
+  ) ?? locations.find((candidate) => candidate.id !== locationId);
+
+  const deleted = await tx.workerLocation.delete({ where: { id: locationId } });
+
+  if (wasLegacyRepresentative && replacementRepresentative) {
+    await tx.workerProfile.update({
+      where: { id: profile.id },
+      data: {
+        city: replacementRepresentative.city,
+        state: replacementRepresentative.state,
+        latitude: replacementRepresentative.latitude,
+        longitude: replacementRepresentative.longitude,
       },
     });
-
-  if (!location) {
-    throw new Error("Location not found");
   }
 
-  if (location.isPrimary) {
-    throw new Error(
-      "Primary location cannot be deleted. Set another location as primary first."
-    );
-  }
-
-  return prisma.workerLocation.delete({
-    where: {
-      id: locationId,
-    },
-  });
-};
+  return deleted;
+}, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
 export const setPrimaryWorkerLocation = async (
   userId: string,
-  locationId: string
+  locationId: string,
+  isPrimary = true,
 ) => {
   return prisma.$transaction(async (tx) => {
     const profile = await tx.workerProfile.findUnique({
@@ -400,26 +536,23 @@ export const setPrimaryWorkerLocation = async (
     });
     if (!location) throw new Error("Location not found");
 
-    await tx.workerLocation.updateMany({
-      where: { workerProfileId: profile.id },
-      data: { isPrimary: false },
-    });
-
-    const primaryLocation = await tx.workerLocation.update({
+    const updatedLocation = await tx.workerLocation.update({
       where: { id: locationId },
-      data: { isPrimary: true },
+      data: { isPrimary },
     });
-    await tx.workerProfile.update({
-      where: { id: profile.id },
-      data: {
-        city: primaryLocation.city,
-        state: primaryLocation.state,
-        latitude: primaryLocation.latitude,
-        longitude: primaryLocation.longitude,
-      },
-    });
+    if (isPrimary) {
+      await tx.workerProfile.update({
+        where: { id: profile.id },
+        data: {
+          city: updatedLocation.city,
+          state: updatedLocation.state,
+          latitude: updatedLocation.latitude,
+          longitude: updatedLocation.longitude,
+        },
+      });
+    }
 
-    return primaryLocation;
+    return updatedLocation;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 };
 
@@ -428,12 +561,22 @@ export const updateWorkerProfile = async (userId: string, data: any) => {
   if (!existing) return createWorkerProfile(userId, data);
 
   await prisma.$transaction(async (tx) => {
+    const current = await tx.workerProfile.findUnique({
+      where: { userId },
+      select: { id: true, city: true, state: true, latitude: true, longitude: true },
+    });
+    if (!current) throw new Error("Worker profile not found");
+
     await tx.workerProfile.update({
       where: { userId },
       data: mapProfileData(data, false),
     });
-    await syncLegacyLocationInput(tx, existing, data);
-  });
+
+    if (data.locations?.length) {
+      await addWorkerLocationsToProfile(tx, current, data.locations);
+    }
+    await syncLegacyLocationInput(tx, current, data);
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
   if (data.skillIds && data.skillIds.length > 0) {
     await prisma.workerSkill.deleteMany({ where: { workerProfileId: existing.id } });

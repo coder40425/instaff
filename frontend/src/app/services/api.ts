@@ -392,9 +392,10 @@ export const workerService = {
     return response.data.data;
   },
 
-  setPrimaryLocation: async (locationId: string) => {
+  setPrimaryLocation: async (locationId: string, isPrimary = true) => {
     const response = await api.patch(
-      `/worker/locations/${locationId}/primary`
+      `/worker/locations/${locationId}/primary`,
+      { isPrimary },
     );
 
     return response.data.data;
@@ -623,6 +624,13 @@ export type UpdateWorkerProfilePayload = {
   state?: string;
   latitude?: number;
   longitude?: number;
+  locations?: Array<{
+    city: string;
+    state?: string;
+    latitude?: number;
+    longitude?: number;
+    isPrimary?: boolean;
+  }>;
 };
 
 export const profileService = {

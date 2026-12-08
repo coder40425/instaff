@@ -43,6 +43,36 @@ const workGeographyEnum = z.enum([
   "INTERNATIONAL",
 ]);
 
+const normalizeLocationPart = (value: string | null | undefined) =>
+  value?.trim().toLowerCase() ?? "";
+
+const workerLocationInputSchema = z.object({
+  city: z.string().trim().min(2, "City is required"),
+  state: z.string().trim().optional(),
+  latitude: z.number().optional(),
+  longitude: z.number().optional(),
+  isPrimary: z.boolean().optional(),
+});
+
+const withUniqueWorkerLocations = <T extends { locations?: Array<{ city: string; state?: string; isPrimary?: boolean }> }>(
+  schema: z.ZodType<T>
+) => schema.superRefine((data, ctx) => {
+  const locations = data.locations ?? [];
+  const seen = new Set<string>();
+
+  locations.forEach((location, index) => {
+    const key = `${normalizeLocationPart(location.city)}\u0000${normalizeLocationPart(location.state)}`;
+    if (seen.has(key)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["locations", index, "city"],
+        message: "This worker location already exists",
+      });
+    }
+    seen.add(key);
+  });
+});
+
 // ── Base worker profile fields ───────────────────────────────────────────────
 
 const workerProfileFields = {
@@ -106,9 +136,11 @@ const workerProfileFields = {
   emergencyContactNumber: z.string().optional(),
 
   // Location
-  city: z.string().min(2).optional(),
+  city: z.string().trim().min(2).optional(),
 
-  state: z.string().min(2).optional(),
+  state: z.string().trim().min(2).optional(),
+
+  locations: z.array(workerLocationInputSchema).optional(),
 
   latitude: z.number().optional(),
 
@@ -117,8 +149,9 @@ const workerProfileFields = {
 
 // ── Full create schema ───────────────────────────────────────────────────────
 
-export const workerProfileSchema = z
-  .object(workerProfileFields)
+export const workerProfileSchema = withUniqueWorkerLocations(
+  z.object(workerProfileFields),
+)
   .superRefine((data, ctx) => {
     if (
       data.workGeography === "INTERNATIONAL" &&
@@ -152,20 +185,22 @@ export const workerProfileSchema = z
 // Do NOT call .partial() on workerProfileSchema because it contains
 // .superRefine(). Build the partial object from the original fields instead.
 
-export const updateWorkerProfileSchema = z
-  .object(workerProfileFields)
-  .partial()
-  .extend({
-    skillIds: z
-      .array(z.string())
-      .min(1)
-      .optional(),
+export const updateWorkerProfileSchema = withUniqueWorkerLocations(
+  z
+    .object(workerProfileFields)
+    .partial()
+    .extend({
+      skillIds: z
+        .array(z.string())
+        .min(1)
+        .optional(),
 
-    employmentTypes: z
-      .array(employmentTypeEnum)
-      .min(1)
-      .optional(),
-  })
+      employmentTypes: z
+        .array(employmentTypeEnum)
+        .min(1)
+        .optional(),
+    }),
+)
   .superRefine((data, ctx) => {
     if (
       data.workGeography === "INTERNATIONAL" &&
@@ -202,24 +237,16 @@ export const availabilitySchema = z.object({
 
 // ── Location ──────────────────────────────────────────────────────────────────
 
-export const locationSchema = z.object({
-  city: z.string().min(2, "City is required"),
-  state: z.string().optional(),
+export const locationSchema = workerLocationInputSchema.omit({ isPrimary: true });
 
-  latitude: z.number().optional(),
-  longitude: z.number().optional(),
-});
+export const workerLocationsSchema = withUniqueWorkerLocations(
+  z.object({
+    locations: z.array(workerLocationInputSchema).min(1, "At least one location is required"),
+  }),
+);
 
-export const workerLocationsSchema = z.object({
-  locations: z
-    .array(
-      z.object({
-        city: z.string().min(2, "City is required"),
-        state: z.string().optional(),
-        latitude: z.number().optional(),
-        longitude: z.number().optional(),
-        isPrimary: z.boolean().optional(),
-      })
-    )
-    .min(1, "At least one location is required"),
+export const workerLocationIdSchema = z.string().trim().min(1).max(64);
+
+export const workerLocationClassificationSchema = z.object({
+  isPrimary: z.boolean().optional(),
 });

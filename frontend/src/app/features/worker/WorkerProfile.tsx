@@ -48,7 +48,6 @@ import {
   Navigation,
   Plus,
   Trash2,
-  Star,
 } from "lucide-react";
 
 /* -------------------------------------------------------------------------- */
@@ -146,13 +145,22 @@ interface WorkerLocation {
   longitude: number | null;
   isPrimary?: boolean;
   isLegacy?: boolean;
+  isDraft?: boolean;
 }
 
 interface LocationForm {
   city: string;
   state: string;
-  latitude: number;
-  longitude: number;
+  latitude?: number;
+  longitude?: number;
+}
+
+interface WorkerLocationDraft {
+  city: string;
+  state?: string;
+  latitude?: number;
+  longitude?: number;
+  isPrimary: boolean;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -256,9 +264,12 @@ export default function WorkerProfile() {
     useState<LocationForm>({
       city: "",
       state: "",
-      latitude: 0,
-      longitude: 0,
+      latitude: undefined,
+      longitude: undefined,
     });
+
+  const [newProfileLocations, setNewProfileLocations] =
+    useState<WorkerLocationDraft[]>([]);
 
   /* ------------------------------------------------------------------------ */
   /* Profile form                                                             */
@@ -339,19 +350,29 @@ export default function WorkerProfile() {
   });
 
   const locations = locationsData ?? [];
-  const displayedLocations: WorkerLocation[] = locations.length > 0
-    ? locations
-    : existingProfile?.city
-      ? [{
-          id: "legacy-profile-location",
-          city: existingProfile.city,
-          state: existingProfile.state ?? null,
-          latitude: existingProfile.latitude ?? null,
-          longitude: existingProfile.longitude ?? null,
-          isPrimary: true,
-          isLegacy: true,
-        }]
-      : [];
+  const displayedLocations: WorkerLocation[] = existingProfile
+    ? locations.length > 0
+      ? locations
+      : existingProfile.city
+        ? [{
+            id: "legacy-profile-location",
+            city: existingProfile.city,
+            state: existingProfile.state ?? null,
+            latitude: existingProfile.latitude ?? null,
+            longitude: existingProfile.longitude ?? null,
+            isPrimary: true,
+            isLegacy: true,
+          }]
+        : []
+    : newProfileLocations.map((location, index) => ({
+        id: `new-profile-location-${index}`,
+        city: location.city,
+        state: location.state ?? null,
+        latitude: location.latitude ?? null,
+        longitude: location.longitude ?? null,
+        isPrimary: location.isPrimary,
+        isDraft: true,
+      }));
 
   /* ------------------------------------------------------------------------ */
   /* Populate profile                                                         */
@@ -585,11 +606,17 @@ export default function WorkerProfile() {
       return;
     }
 
+    if (!existingProfile && newProfileLocations.length === 0) {
+      toast.error("Add at least one work location before saving your profile.");
+      return;
+    }
+
     try {
       setLoading(true);
 
       const payload: UpdateWorkerProfilePayload = {
         ...data,
+        ...(!existingProfile && { locations: newProfileLocations }),
 
         height:
           data.height !== undefined &&
@@ -679,6 +706,9 @@ export default function WorkerProfile() {
       await queryClient.invalidateQueries({
         queryKey: ["worker-profile"],
       });
+      await queryClient.invalidateQueries({
+        queryKey: ["worker-locations"],
+      });
 
       toast.success(
         "Profile updated successfully!"
@@ -751,23 +781,48 @@ export default function WorkerProfile() {
   };
 
   const addLocation = async () => {
-    if (!locationForm.city.trim()) {
-      toast.error("City is required.");
+    if (locationForm.city.trim().length < 2) {
+      toast.error("Enter a city name with at least 2 characters.");
       return;
     }
 
-    if (!locationForm.state.trim()) {
-      toast.error("State is required.");
+    if ((locationForm.latitude === undefined) !== (locationForm.longitude === undefined)) {
+      toast.error("Please provide both latitude and longitude, or leave both blank.");
       return;
     }
 
     if (
-      !Number.isFinite(locationForm.latitude) ||
-      !Number.isFinite(locationForm.longitude)
+      (locationForm.latitude !== undefined && !Number.isFinite(locationForm.latitude)) ||
+      (locationForm.longitude !== undefined && !Number.isFinite(locationForm.longitude))
     ) {
-      toast.error(
-        "Please provide valid latitude and longitude."
-      );
+      toast.error("Please provide valid latitude and longitude.");
+      return;
+    }
+
+    const normalizedPart = (value?: string | null) => value?.trim().toLowerCase() ?? "";
+    const duplicate = displayedLocations.some((location) =>
+      normalizedPart(location.city) === normalizedPart(locationForm.city) &&
+      normalizedPart(location.state) === normalizedPart(locationForm.state)
+    );
+    if (duplicate) {
+      toast.error("This worker location already exists.");
+      return;
+    }
+
+    if (!existingProfile) {
+      setNewProfileLocations((current) => [
+        ...current,
+        {
+          city: locationForm.city.trim(),
+          state: locationForm.state.trim() || undefined,
+          latitude: locationForm.latitude,
+          longitude: locationForm.longitude,
+          isPrimary: current.length === 0,
+        },
+      ]);
+      toast.success("Work location added to your profile.");
+      setLocationForm({ city: "", state: "", latitude: undefined, longitude: undefined });
+      setShowAddLocation(false);
       return;
     }
 
@@ -776,13 +831,9 @@ export default function WorkerProfile() {
 
       await workerService.addLocation({
         city: locationForm.city.trim(),
-        state: locationForm.state.trim(),
-        latitude: Number(
-          locationForm.latitude
-        ),
-        longitude: Number(
-          locationForm.longitude
-        ),
+        state: locationForm.state.trim() || undefined,
+        latitude: locationForm.latitude,
+        longitude: locationForm.longitude,
       });
 
       toast.success(
@@ -792,14 +843,17 @@ export default function WorkerProfile() {
       setLocationForm({
         city: "",
         state: "",
-        latitude: 0,
-        longitude: 0,
+        latitude: undefined,
+        longitude: undefined,
       });
 
       setShowAddLocation(false);
 
       await queryClient.invalidateQueries({
         queryKey: ["worker-locations"],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["worker-profile"],
       });
     } catch (error: any) {
       console.error(
@@ -821,6 +875,17 @@ export default function WorkerProfile() {
   const deleteLocation = async (
     locationId: string
   ) => {
+    if (locationId.startsWith("new-profile-location-")) {
+      const index = Number(locationId.replace("new-profile-location-", ""));
+      if (newProfileLocations.length <= 1) {
+        toast.error("At least one work location is required to create your profile.");
+        return;
+      }
+      const remaining = newProfileLocations.filter((_, currentIndex) => currentIndex !== index);
+      setNewProfileLocations(remaining);
+      return;
+    }
+
     try {
       setLocationLoading(true);
 
@@ -834,6 +899,9 @@ export default function WorkerProfile() {
 
       await queryClient.invalidateQueries({
         queryKey: ["worker-locations"],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["worker-profile"],
       });
     } catch (error: any) {
       console.error(
@@ -852,22 +920,35 @@ export default function WorkerProfile() {
     }
   };
 
-  const setPrimaryLocation = async (
-    locationId: string
+  const setLocationClassification = async (
+    locationId: string,
+    isPrimary: boolean,
   ) => {
+    if (locationId.startsWith("new-profile-location-")) {
+      const selectedIndex = Number(locationId.replace("new-profile-location-", ""));
+      setNewProfileLocations((current) => current.map((location, index) =>
+        index === selectedIndex ? { ...location, isPrimary } : location
+      ));
+      return;
+    }
+
     try {
       setLocationLoading(true);
 
       await workerService.setPrimaryLocation(
-        locationId
+        locationId,
+        isPrimary,
       );
 
       toast.success(
-        "Primary location updated."
+        `Location set as ${isPrimary ? "Primary" : "Secondary"}.`
       );
 
       await queryClient.invalidateQueries({
         queryKey: ["worker-locations"],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["worker-profile"],
       });
     } catch (error: any) {
       console.error(
@@ -878,7 +959,7 @@ export default function WorkerProfile() {
       toast.error(
         getApiErrorMessage(
           error,
-          "Failed to set primary location."
+          "Failed to update location classification."
         )
       );
     } finally {
@@ -889,11 +970,6 @@ export default function WorkerProfile() {
   /* ------------------------------------------------------------------------ */
   /* Derived location                                                         */
   /* ------------------------------------------------------------------------ */
-
-  const hasPrimaryLocation =
-    displayedLocations.some(
-      (location) => location.isPrimary
-    );
 
   /* ------------------------------------------------------------------------ */
   /* Render                                                                   */
@@ -1868,14 +1944,13 @@ export default function WorkerProfile() {
 
                 <div>
                   <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                    Add all cities where you are
+                    Add all city and state combinations where you are
                     available to work.
                   </p>
 
                   <p className="text-xs text-neutral-400 mt-1">
-                    Matching can consider any saved location. Your primary
-                    location is shown first and kept in sync with your legacy
-                    profile location.
+                    Primary locations rank ahead of secondary-only matches.
+                    All matching primary locations have equal priority.
                   </p>
                 </div>
 
@@ -1936,13 +2011,16 @@ export default function WorkerProfile() {
                                   {location.city}
                                 </p>
 
-                                {location.isPrimary && (
+                                {(
                                   <Badge
                                     variant="secondary"
                                     className="text-xs"
                                   >
-                                    <Star className="w-3 h-3 mr-1" />
-                                    Primary
+                                    {location.isLegacy
+                                      ? "Legacy location"
+                                      : location.isPrimary
+                                        ? "Primary"
+                                        : "Secondary"}
                                   </Badge>
                                 )}
 
@@ -1965,7 +2043,7 @@ export default function WorkerProfile() {
 
                           <div className="flex gap-2">
 
-                            {!location.isPrimary && (
+                            {!location.isLegacy && (
                               <Button
                                 type="button"
                                 variant="outline"
@@ -1973,27 +2051,36 @@ export default function WorkerProfile() {
                                 disabled={
                                   locationLoading
                                 }
-                                onClick={() =>
-                                  setPrimaryLocation(
-                                    location.id
-                                  )
-                                }
+                                onClick={() => setLocationClassification(location.id, !location.isPrimary)}
                               >
-                                Set Primary
+                                Make {location.isPrimary ? "Secondary" : "Primary"}
                               </Button>
                             )}
 
                             {!location.isLegacy && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                disabled={locationLoading}
-                                onClick={() => deleteLocation(location.id)}
-                                className="text-red-500 hover:text-red-600"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
+                              <div className="flex flex-col items-end gap-1">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  disabled={locationLoading || displayedLocations.length <= 1}
+                                  onClick={() => {
+                                    const confirmed = window.confirm(
+                                      `Delete ${location.city}${location.state ? `, ${location.state}` : ''} from your work locations? Its classification will be removed; other locations will keep theirs.`
+                                    );
+                                    if (confirmed) deleteLocation(location.id);
+                                  }}
+                                  className="text-red-500 hover:text-red-600"
+                                  aria-label={`Delete ${location.city} work location`}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                                {displayedLocations.length <= 1 && (
+                                  <span className="max-w-40 text-right text-xs text-neutral-500">
+                                    Keep at least one work location on your profile.
+                                  </span>
+                                )}
+                              </div>
                             )}
 
                           </div>
@@ -2016,7 +2103,7 @@ export default function WorkerProfile() {
                     </h3>
 
                     <p className="text-xs text-neutral-500 mt-1">
-                      Add a city and its coordinates.
+                      Add a city and optional state. Coordinates are optional.
                     </p>
                   </div>
 
@@ -2047,7 +2134,7 @@ export default function WorkerProfile() {
 
                     <div className="space-y-2">
                       <Label>
-                        State
+                        State (optional)
                       </Label>
 
                       <Input
@@ -2077,18 +2164,15 @@ export default function WorkerProfile() {
                         type="number"
                         step="any"
                         value={
-                          locationForm.latitude ||
-                          ""
+                          locationForm.latitude ?? ""
                         }
                         onChange={(event) =>
                           setLocationForm(
                             (previous) => ({
                               ...previous,
-                              latitude:
-                                Number(
-                                  event.target
-                                    .value
-                                ),
+                              latitude: event.target.value === ""
+                                ? undefined
+                                : Number(event.target.value),
                             })
                           )
                         }
@@ -2105,18 +2189,15 @@ export default function WorkerProfile() {
                         type="number"
                         step="any"
                         value={
-                          locationForm.longitude ||
-                          ""
+                          locationForm.longitude ?? ""
                         }
                         onChange={(event) =>
                           setLocationForm(
                             (previous) => ({
                               ...previous,
-                              longitude:
-                                Number(
-                                  event.target
-                                    .value
-                                ),
+                              longitude: event.target.value === ""
+                                ? undefined
+                                : Number(event.target.value),
                             })
                           )
                         }
@@ -2168,8 +2249,8 @@ export default function WorkerProfile() {
                         setLocationForm({
                           city: "",
                           state: "",
-                          latitude: 0,
-                          longitude: 0,
+                          latitude: undefined,
+                          longitude: undefined,
                         });
                       }}
                     >
@@ -2180,14 +2261,6 @@ export default function WorkerProfile() {
 
                 </div>
               )}
-
-              {!hasPrimaryLocation &&
-                displayedLocations.length > 0 && (
-                  <p className="text-xs text-orange-500">
-                    You have locations added but
-                    no primary location selected.
-                  </p>
-                )}
 
             </Section>
 

@@ -127,6 +127,9 @@ export default function WorkerLocation() {
       queryClient.invalidateQueries({
         queryKey: ['worker-locations'],
       });
+      queryClient.invalidateQueries({
+        queryKey: ['worker-profile'],
+      });
     },
 
     onError: (error: any) => {
@@ -151,6 +154,9 @@ export default function WorkerLocation() {
       queryClient.invalidateQueries({
         queryKey: ['worker-locations'],
       });
+      queryClient.invalidateQueries({
+        queryKey: ['worker-profile'],
+      });
     },
 
     onError: (error: any) => {
@@ -162,25 +168,28 @@ export default function WorkerLocation() {
   });
 
   // ------------------------------------------------------------
-  // Make primary
+  // Update saved location classification
   // ------------------------------------------------------------
 
-  const primaryLocationMutation = useMutation({
-    mutationFn: (locationId: string) =>
-      workerService.setPrimaryLocation(locationId),
+  const locationClassificationMutation = useMutation({
+    mutationFn: ({ locationId, isPrimary }: { locationId: string; isPrimary: boolean }) =>
+      workerService.setPrimaryLocation(locationId, isPrimary),
 
     onSuccess: () => {
-      toast.success('Primary location updated');
+      toast.success('Location classification updated');
 
       queryClient.invalidateQueries({
         queryKey: ['worker-locations'],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['worker-profile'],
       });
     },
 
     onError: (error: any) => {
       toast.error(
         error.response?.data?.message ||
-          'Failed to update primary location'
+          'Failed to update location classification'
       );
     },
   });
@@ -249,13 +258,8 @@ export default function WorkerLocation() {
       return;
     }
 
-    if (!form.city.trim()) {
-      toast.error('City is required');
-      return;
-    }
-
-    if (!form.state.trim()) {
-      toast.error('State is required');
+    if (form.city.trim().length < 2) {
+      toast.error('Enter a city name with at least 2 characters');
       return;
     }
 
@@ -451,13 +455,16 @@ export default function WorkerLocation() {
                                 : ''}
                             </p>
 
-                            {location.isPrimary && (
+                            {(
                               <Badge
                                 variant="secondary"
                                 className="gap-1"
                               >
-                                <Star className="w-3 h-3 fill-current" />
-                                Primary
+                                {location.isLegacy
+                                  ? 'Legacy location'
+                                  : location.isPrimary
+                                    ? 'Primary'
+                                    : 'Secondary'}
                               </Badge>
                             )}
 
@@ -478,62 +485,64 @@ export default function WorkerLocation() {
 
                       <div className="flex items-center gap-2 shrink-0">
 
-                        {!location.isPrimary && (
+                        {!location.isLegacy && (
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             disabled={
-                              primaryLocationMutation.isPending
+                              locationClassificationMutation.isPending
                             }
-                            onClick={() =>
-                              primaryLocationMutation.mutate(
-                                location.id
-                              )
-                            }
+                            onClick={() => locationClassificationMutation.mutate({
+                              locationId: location.id,
+                              isPrimary: !location.isPrimary,
+                            })}
                           >
-                            {primaryLocationMutation.isPending ? (
+                            {locationClassificationMutation.isPending ? (
                               <Loader2 className="w-4 h-4 mr-1 animate-spin" />
                             ) : (
                               <Star className="w-4 h-4 mr-1" />
                             )}
 
-                            Make Primary
+                            Make {location.isPrimary ? 'Secondary' : 'Primary'}
                           </Button>
                         )}
 
-                        {location.isPrimary ? (
-                          <p className="max-w-40 text-right text-xs text-neutral-500">
-                            Set another location as primary before deleting this one.
-                          </p>
-                        ) : (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="text-red-600 hover:text-red-700"
-                            disabled={deleteLocationMutation.isPending}
-                            onClick={() => {
-                              const confirmed = window.confirm(
-                                `Delete ${location.city}${
-                                  location.state
-                                    ? `, ${location.state}`
-                                    : ''
-                                } from your work locations?`
-                              );
+                        {!location.isLegacy && (
+                          <div className="flex flex-col items-end gap-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="text-red-600 hover:text-red-700"
+                              disabled={deleteLocationMutation.isPending || displayedLocations.length <= 1}
+                              onClick={() => {
+                                const confirmed = window.confirm(
+                                  `Delete ${location.city}${
+                                    location.state
+                                      ? `, ${location.state}`
+                                      : ''
+                                  } from your work locations? Its classification will be removed; other locations will keep theirs.`
+                                );
 
-                              if (confirmed) {
-                                deleteLocationMutation.mutate(location.id);
-                              }
-                            }}
-                          >
-                            {deleteLocationMutation.isPending ? (
-                              <Loader2 className="w-4 h-4 mr-1 animate-spin" />
-                            ) : (
-                              <Trash2 className="w-4 h-4 mr-1" />
+                                if (confirmed) {
+                                  deleteLocationMutation.mutate(location.id);
+                                }
+                              }}
+                            >
+                              {deleteLocationMutation.isPending ? (
+                                <Loader2 className="w-4 h-4 mr-1 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-4 h-4 mr-1" />
+                              )}
+                              Delete
+                            </Button>
+                            {displayedLocations.length <= 1 && (
+                              <p className="max-w-40 text-right text-xs text-neutral-500">
+                                Keep at least one work location on your profile.
+                              </p>
                             )}
-                            Delete
-                          </Button>
+                          </div>
                         )}
 
                       </div>
@@ -629,7 +638,7 @@ export default function WorkerLocation() {
 
                 <div className="space-y-2">
                   <Label htmlFor="state">
-                    State <span className="text-red-500">*</span>
+                    State (optional)
                   </Label>
 
                   <Input

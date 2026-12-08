@@ -4,7 +4,9 @@ import { customerWorkerSelect } from "../worker/worker.public";
 import { assertRequirementOwner } from "../requirement/requirement.access";
 import {
   workerLocationWhere,
-  workerMatchesRequirementLocation,
+  workerLocationMatchType,
+  compareWorkerLocationPriority,
+  type WorkerLocationMatchType,
 } from "../../utils/workerLocation";
 import { recordMiniAdminAction } from "../audit/activity-log.service";
 
@@ -129,6 +131,7 @@ export const findMatchingWorkers = async (
   );
 
   const matches: MatchResult[] = [];
+  const locationMatchTypes = new Map<string, WorkerLocationMatchType>();
 
   for (const worker of eligibleWorkers) {
     let score = 0;
@@ -138,10 +141,19 @@ export const findMatchingWorkers = async (
     score += 40;
     reasons.push("Required work type matched");
 
-    // Location scoring follows the same city/state pair used for eligibility.
-    if (workerMatchesRequirementLocation(worker, requirement)) {
+    // Location classification uses every matching saved row. Any matching
+    // primary row makes this a primary match, independent of row order.
+    const locationMatchType = workerLocationMatchType(worker, requirement);
+    locationMatchTypes.set(worker.id, locationMatchType);
+    if (locationMatchType !== "NONE") {
       score += 20;
-      reasons.push(worker.locations.length > 0 ? "Saved work location matched" : "City matched");
+      reasons.push(
+        locationMatchType === "PRIMARY"
+          ? "Primary work location matched"
+          : locationMatchType === "SECONDARY"
+            ? "Secondary work location matched"
+            : "Legacy city matched",
+      );
       if (requirement.state?.trim()) {
         score += 5;
         reasons.push("State matched");
@@ -240,6 +252,12 @@ export const findMatchingWorkers = async (
   );
 
   matches.sort((a, b) => {
+    const locationPriority = compareWorkerLocationPriority(
+      locationMatchTypes.get(a.workerProfileId) ?? "NONE",
+      locationMatchTypes.get(b.workerProfileId) ?? "NONE",
+    );
+    if (locationPriority !== 0) return locationPriority;
+
     if (b.score !== a.score) {
       return b.score - a.score;
     }
