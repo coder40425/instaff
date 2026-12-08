@@ -268,6 +268,209 @@ const syncLegacyLocationInput = async (
   });
 };
 
+const employmentPreferenceInclude = {
+  regularRates: { orderBy: { dutyHours: "asc" as const } },
+  gigRates: { orderBy: { serviceType: "asc" as const } },
+} as const;
+
+const persistRegularEmploymentRates = async (
+  tx: Prisma.TransactionClient,
+  preferenceId: string,
+  currentRates: Array<{ id: string }>,
+  requestedRates: Array<{
+    id?: string;
+    dutyHours: number;
+    monthlySalary: number;
+    rateType: "FIXED" | "NEGOTIABLE";
+  }>,
+) => {
+  const currentIds = new Set(currentRates.map((rate) => rate.id));
+  const retainedIds: string[] = [];
+
+  for (const rate of requestedRates) {
+    const { id, ...data } = rate;
+    if (id) {
+      if (!currentIds.has(id)) throw new Error("Regular rate does not belong to this preference");
+      await tx.regularEmploymentRate.update({ where: { id }, data });
+      retainedIds.push(id);
+    } else {
+      const created = await tx.regularEmploymentRate.create({
+        data: { ...data, preferenceId },
+        select: { id: true },
+      });
+      retainedIds.push(created.id);
+    }
+  }
+
+  await tx.regularEmploymentRate.deleteMany({
+    where: { preferenceId, ...(retainedIds.length > 0 && { id: { notIn: retainedIds } }) },
+  });
+};
+
+const persistGigWorkRates = async (
+  tx: Prisma.TransactionClient,
+  preferenceId: string,
+  currentRates: Array<{ id: string }>,
+  requestedRates: Array<{
+    id?: string;
+    serviceType: string;
+    rate: number;
+    rateUnit: string;
+    durationNote?: string;
+  }>,
+) => {
+  const currentIds = new Set(currentRates.map((rate) => rate.id));
+  const retainedIds: string[] = [];
+
+  for (const rate of requestedRates) {
+    const { id, ...data } = rate;
+    if (id) {
+      if (!currentIds.has(id)) throw new Error("Gig rate does not belong to this preference");
+      await tx.gigWorkRate.update({ where: { id }, data });
+      retainedIds.push(id);
+    } else {
+      const created = await tx.gigWorkRate.create({
+        data: { ...data, preferenceId },
+        select: { id: true },
+      });
+      retainedIds.push(created.id);
+    }
+  }
+
+  await tx.gigWorkRate.deleteMany({
+    where: { preferenceId, ...(retainedIds.length > 0 && { id: { notIn: retainedIds } }) },
+  });
+};
+
+const preferencePersistenceData = (preference: any, priority: number) => ({
+  priority,
+  employmentTypes: preference.type === "REGULAR_EMPLOYMENT" ? preference.employmentTypes : [],
+  selectedOptions: preference.type === "GIG_WORK" ? preference.selectedOptions : [],
+  dutyHourOptions: preference.type === "LIVE_IN"
+    ? ["24_HOURS"]
+    : preference.type === "REGULAR_EMPLOYMENT"
+      ? preference.regularRates.map((rate: { dutyHours: number }) => String(rate.dutyHours))
+      : [],
+  shiftPreferences: preference.type === "REGULAR_EMPLOYMENT" ? preference.shiftPreferences : [],
+  foodPreference: preference.type === "LIVE_IN" ? preference.foodPreference : null,
+  accommodationProvided: preference.type === "LIVE_IN" ? preference.accommodationProvided : null,
+  weeklyOff: preference.type === "LIVE_IN" ? preference.weeklyOff : null,
+  nightResponsibility: preference.type === "LIVE_IN" ? preference.nightResponsibility : null,
+  outstationWilling: preference.type === "LIVE_IN" ? preference.outstationWilling : null,
+  expectedMonthlySalary: preference.type === "LIVE_IN" ? preference.expectedMonthlySalary : null,
+  joiningDate: preference.type === "LIVE_IN" && preference.joiningDate
+    ? new Date(preference.joiningDate)
+    : null,
+});
+
+/** Upsert supplied preferences, explicitly remove deselected types, and keep all other rows. */
+const persistWorkerEmploymentPreferences = async (
+  tx: Prisma.TransactionClient,
+  workerProfileId: string,
+  requestedPreferences: any[] = [],
+  removedTypes: string[] = [],
+) => {
+  const existingPreferences = await tx.workerEmploymentPreference.findMany({
+    where: { workerProfileId },
+    include: employmentPreferenceInclude,
+  });
+  const existingByType = new Map(existingPreferences.map((preference) => [preference.type, preference]));
+  const requestedByType = new Map(requestedPreferences.map((preference) => [preference.type, preference]));
+
+  for (const type of removedTypes) {
+    const existing = existingByType.get(type as typeof existingPreferences[number]["type"]);
+    if (existing) {
+      await tx.workerEmploymentPreference.delete({ where: { id: existing.id } });
+      existingByType.delete(type as typeof existingPreferences[number]["type"]);
+    }
+  }
+
+  const mergedPreferences: Array<{
+    existing: (typeof existingPreferences)[number] | null;
+    requested: any;
+    type: (typeof existingPreferences)[number]["type"];
+    priority: number;
+  }> = [...existingByType.values()].map((existing) => {
+    const requested = requestedByType.get(existing.type);
+    return {
+      existing,
+      requested,
+      type: existing.type,
+      priority: requested?.priority ?? existing.priority,
+    };
+  });
+  for (const requested of requestedPreferences) {
+    if (!existingByType.has(requested.type)) {
+      mergedPreferences.push({ existing: null, requested, type: requested.type, priority: requested.priority });
+    }
+  }
+
+  if (requestedPreferences.length === 0 && removedTypes.length > 0) {
+    mergedPreferences
+      .sort((a, b) => a.priority - b.priority)
+      .forEach((preference, index) => { preference.priority = index + 1; });
+  }
+
+  const priorities = mergedPreferences.map((preference) => preference.priority);
+  if (new Set(priorities).size !== priorities.length ||
+    [...priorities].sort((a, b) => a - b).some((priority, index) => priority !== index + 1)) {
+    throw new Error("Selected employment preference priorities must be unique and consecutive from 1");
+  }
+
+  if (existingByType.size > 0) {
+    await tx.workerEmploymentPreference.updateMany({
+      where: { workerProfileId },
+      data: { priority: { increment: 100 } },
+    });
+  }
+
+  for (const item of mergedPreferences) {
+    const requested = item.requested;
+    if (!requested) {
+      await tx.workerEmploymentPreference.update({
+        where: { id: item.existing!.id },
+        data: { priority: item.priority },
+      });
+      continue;
+    }
+
+    const data = preferencePersistenceData(requested, item.priority);
+    const saved = item.existing
+      ? await tx.workerEmploymentPreference.update({ where: { id: item.existing.id }, data })
+      : await tx.workerEmploymentPreference.create({ data: { workerProfileId, type: item.type, ...data } });
+
+    const currentPreference = item.existing;
+    if (requested.type === "REGULAR_EMPLOYMENT") {
+      await persistRegularEmploymentRates(
+        tx,
+        saved.id,
+        currentPreference?.regularRates ?? [],
+        requested.regularRates ?? [],
+      );
+      if (currentPreference?.gigRates.length) {
+        await tx.gigWorkRate.deleteMany({ where: { preferenceId: saved.id } });
+      }
+    } else if (requested.type === "GIG_WORK") {
+      await persistGigWorkRates(
+        tx,
+        saved.id,
+        currentPreference?.gigRates ?? [],
+        requested.gigRates ?? [],
+      );
+      if (currentPreference?.regularRates.length) {
+        await tx.regularEmploymentRate.deleteMany({ where: { preferenceId: saved.id } });
+      }
+    } else {
+      if (currentPreference?.regularRates.length) {
+        await tx.regularEmploymentRate.deleteMany({ where: { preferenceId: saved.id } });
+      }
+      if (currentPreference?.gigRates.length) {
+        await tx.gigWorkRate.deleteMany({ where: { preferenceId: saved.id } });
+      }
+    }
+  }
+};
+
 const workerInclude = {
   user: {
     select: {
@@ -292,6 +495,11 @@ const workerInclude = {
     orderBy: {
       isPrimary: "desc" as const,
     },
+  },
+
+  employmentPreferences: {
+    orderBy: { priority: "asc" as const },
+    include: employmentPreferenceInclude,
   },
 } as const;
 
@@ -318,6 +526,9 @@ export const createWorkerProfile = async (userId: string, data: any) => {
         : [],
   );
   const representativeLocation = locations.find((location) => location.isPrimary) ?? locations[0];
+  const regularPreference = data.employmentPreferences?.find(
+    (preference: any) => preference.type === "REGULAR_EMPLOYMENT",
+  );
 
   return prisma.$transaction(async (tx) => {
     const profile = await tx.workerProfile.create({
@@ -326,6 +537,7 @@ export const createWorkerProfile = async (userId: string, data: any) => {
         aadhaarNumber: data.aadhaarNumber as string,
         experience: data.experience ?? 0,
         expectedSalary: data.expectedSalary ?? 0,
+        employmentTypes: data.employmentTypes ?? regularPreference?.employmentTypes ?? [],
         ...mapProfileData(data),
         ...(representativeLocation && {
           city: representativeLocation.city,
@@ -346,6 +558,14 @@ export const createWorkerProfile = async (userId: string, data: any) => {
       })),
       skipDuplicates: true,
     });
+
+    if (data.employmentPreferences?.length) {
+      await persistWorkerEmploymentPreferences(
+        tx,
+        profile.id,
+        data.employmentPreferences,
+      );
+    }
 
     return tx.workerProfile.findUnique({ where: { id: profile.id }, include: workerInclude });
   });
@@ -576,6 +796,26 @@ export const updateWorkerProfile = async (userId: string, data: any) => {
       await addWorkerLocationsToProfile(tx, current, data.locations);
     }
     await syncLegacyLocationInput(tx, current, data);
+
+    if (data.employmentPreferences !== undefined || data.removedEmploymentPreferenceTypes?.length) {
+      await persistWorkerEmploymentPreferences(
+        tx,
+        current.id,
+        data.employmentPreferences ?? [],
+        data.removedEmploymentPreferenceTypes ?? [],
+      );
+
+      const regularPreference = await tx.workerEmploymentPreference.findFirst({
+        where: { workerProfileId: current.id, type: "REGULAR_EMPLOYMENT" },
+        select: { employmentTypes: true },
+      });
+      if (regularPreference || data.removedEmploymentPreferenceTypes?.includes("REGULAR_EMPLOYMENT")) {
+        await tx.workerProfile.update({
+          where: { id: current.id },
+          data: { employmentTypes: regularPreference?.employmentTypes ?? [] },
+        });
+      }
+    }
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
   if (data.skillIds && data.skillIds.length > 0) {

@@ -34,6 +34,8 @@ import {
   categoryService,
   workerService,
   type UpdateWorkerProfilePayload,
+  type WorkerEmploymentPreferencePayload,
+  type WorkerEmploymentPreferenceType,
 } from "../../services/api";
 
 import type {
@@ -81,6 +83,71 @@ const EMPLOYMENT_TYPES = [
   { value: "ON_CALL", label: "On-Call" },
   { value: "INTERNSHIP", label: "Internship" },
 ];
+
+const EMPLOYMENT_PREFERENCE_CARDS: Array<{
+  type: WorkerEmploymentPreferenceType;
+  title: string;
+  description: string;
+}> = [
+  { type: "REGULAR_EMPLOYMENT", title: "Regular Employment", description: "Ongoing full-time, part-time, or contract roles." },
+  { type: "GIG_WORK", title: "Gig Work", description: "One-time, visit, session, and duration-based services." },
+  { type: "LIVE_IN", title: "Live-in", description: "Dedicated 24-hour live-in work arrangements." },
+];
+
+const GIG_WORK_OPTIONS = [
+  { value: "ONE_TIME_WORK", label: "One-Time Work", defaultUnit: "PER_JOB" },
+  { value: "VISIT_HOME_VISIT", label: "Visit / Home Visit", defaultUnit: "PER_VISIT" },
+  { value: "SESSION_WORK", label: "Session Work", defaultUnit: "PER_SESSION" },
+  { value: "HOURLY_WORK", label: "Hourly Work", defaultUnit: "PER_HOUR" },
+  { value: "HALF_DAY", label: "Half-Day", defaultUnit: "PER_DAY" },
+  { value: "FULL_DAY", label: "Full-Day", defaultUnit: "PER_DAY" },
+  { value: "DAILY_DUTY", label: "Daily Duty", defaultUnit: "PER_DAY" },
+  { value: "WEEKLY_MONTHLY_PACKAGE", label: "Weekly / Monthly Package", defaultUnit: "PER_WEEK" },
+];
+
+const GIG_RATE_UNITS = [
+  { value: "PER_JOB", label: "Per job" },
+  { value: "PER_VISIT", label: "Per visit" },
+  { value: "PER_SESSION", label: "Per session" },
+  { value: "PER_HOUR", label: "Per hour" },
+  { value: "PER_DAY", label: "Per day" },
+  { value: "PER_WEEK", label: "Per week" },
+  { value: "PER_MONTH", label: "Per month" },
+];
+
+const SHIFT_PREFERENCES = [
+  { value: "DAY", label: "Day" },
+  { value: "EVENING", label: "Evening" },
+  { value: "NIGHT", label: "Night" },
+  { value: "FLEXIBLE", label: "Flexible" },
+];
+
+const WEEKLY_OFF_OPTIONS = [
+  { value: "MONDAY", label: "Monday" },
+  { value: "TUESDAY", label: "Tuesday" },
+  { value: "WEDNESDAY", label: "Wednesday" },
+  { value: "THURSDAY", label: "Thursday" },
+  { value: "FRIDAY", label: "Friday" },
+  { value: "SATURDAY", label: "Saturday" },
+  { value: "SUNDAY", label: "Sunday" },
+  { value: "FLEXIBLE", label: "Flexible" },
+];
+
+const createEmploymentPreferenceDraft = (
+  type: WorkerEmploymentPreferenceType,
+  priority: number,
+): EmploymentPreferenceDraft => ({
+  type,
+  priority,
+  employmentTypes: [],
+  selectedOptions: [],
+  shiftPreferences: [],
+  regularRates: [],
+  gigRates: [],
+  liveInDutyConfirmed: false,
+  expectedMonthlySalary: "",
+  joiningDate: "",
+});
 
 const COUNTRY_OPTIONS = [
   "Australia",
@@ -135,6 +202,39 @@ interface WorkerProfileForm {
   motherName?: string;
   emergencyContact?: string;
   emergencyContactNumber?: string;
+}
+
+interface RegularRateDraft {
+  id?: string;
+  dutyHours: string;
+  monthlySalary: string;
+  rateType: "FIXED" | "NEGOTIABLE";
+}
+
+interface GigRateDraft {
+  id?: string;
+  serviceType: string;
+  rate: string;
+  rateUnit: string;
+  durationNote: string;
+}
+
+interface EmploymentPreferenceDraft {
+  type: WorkerEmploymentPreferenceType;
+  priority: number;
+  employmentTypes: string[];
+  selectedOptions: string[];
+  shiftPreferences: string[];
+  regularRates: RegularRateDraft[];
+  gigRates: GigRateDraft[];
+  liveInDutyConfirmed: boolean;
+  foodPreference?: "VEG" | "NON_VEG" | "BOTH";
+  accommodationProvided?: boolean;
+  weeklyOff?: string;
+  nightResponsibility?: boolean;
+  outstationWilling?: boolean;
+  expectedMonthlySalary: string;
+  joiningDate: string;
 }
 
 interface WorkerLocation {
@@ -271,6 +371,11 @@ export default function WorkerProfile() {
   const [newProfileLocations, setNewProfileLocations] =
     useState<WorkerLocationDraft[]>([]);
 
+  const [employmentPreferences, setEmploymentPreferences] =
+    useState<EmploymentPreferenceDraft[]>([]);
+  const [activeEmploymentPreference, setActiveEmploymentPreference] =
+    useState<WorkerEmploymentPreferenceType>("REGULAR_EMPLOYMENT");
+
   /* ------------------------------------------------------------------------ */
   /* Profile form                                                             */
   /* ------------------------------------------------------------------------ */
@@ -388,6 +493,42 @@ export default function WorkerProfile() {
         (skill: any) => skill.subCategoryId
       ) ?? [];
 
+    const preferenceDrafts: EmploymentPreferenceDraft[] = (
+      existingProfile.employmentPreferences ?? []
+    ).map((preference: any, index: number) => ({
+      ...createEmploymentPreferenceDraft(preference.type, preference.priority ?? index + 1),
+      employmentTypes: preference.employmentTypes ?? [],
+      selectedOptions: preference.selectedOptions ?? [],
+      shiftPreferences: preference.shiftPreferences ?? [],
+      regularRates: (preference.regularRates ?? []).map((rate: any) => ({
+        id: rate.id,
+        dutyHours: String(rate.dutyHours),
+        monthlySalary: String(rate.monthlySalary),
+        rateType: rate.rateType,
+      })),
+      gigRates: (preference.gigRates ?? []).map((rate: any) => ({
+        id: rate.id,
+        serviceType: rate.serviceType,
+        rate: String(rate.rate),
+        rateUnit: rate.rateUnit,
+        durationNote: rate.durationNote ?? "",
+      })),
+      liveInDutyConfirmed: (preference.dutyHourOptions ?? []).includes("24_HOURS"),
+      foodPreference: preference.foodPreference ?? undefined,
+      accommodationProvided: preference.accommodationProvided ?? undefined,
+      weeklyOff: preference.weeklyOff ?? undefined,
+      nightResponsibility: preference.nightResponsibility ?? undefined,
+      outstationWilling: preference.outstationWilling ?? undefined,
+      expectedMonthlySalary: preference.expectedMonthlySalary == null
+        ? ""
+        : String(preference.expectedMonthlySalary),
+      joiningDate: preference.joiningDate
+        ? new Date(preference.joiningDate).toISOString().slice(0, 10)
+        : "",
+    }));
+    setEmploymentPreferences(preferenceDrafts);
+    setActiveEmploymentPreference(preferenceDrafts[0]?.type ?? "REGULAR_EMPLOYMENT");
+
     reset({
       aadhaarNumber:
         existingProfile.aadhaarNumber ?? "",
@@ -482,9 +623,6 @@ export default function WorkerProfile() {
   const selectedSkillIds =
     watch("skillIds") ?? [];
 
-  const selectedEmploymentTypes =
-    watch("employmentTypes") ?? [];
-
   const selectedCountries =
     watch("preferredCountries") ?? [];
 
@@ -527,23 +665,46 @@ export default function WorkerProfile() {
     });
   };
 
-  const toggleEmploymentType = (
-    value: string
-  ) => {
-    const updated =
-      selectedEmploymentTypes.includes(value)
-        ? selectedEmploymentTypes.filter(
-            (item) => item !== value
-          )
-        : [
-            ...selectedEmploymentTypes,
-            value,
-          ];
+  const selectedEmploymentPreferenceTypes = employmentPreferences.map((preference) => preference.type);
+  const activePreference = employmentPreferences.find(
+    (preference) => preference.type === activeEmploymentPreference,
+  );
 
-    setValue("employmentTypes", updated, {
-      shouldDirty: true,
-      shouldTouch: true,
-      shouldValidate: true,
+  const updateEmploymentPreference = (
+    type: WorkerEmploymentPreferenceType,
+    update: (preference: EmploymentPreferenceDraft) => EmploymentPreferenceDraft,
+  ) => setEmploymentPreferences((current) => current.map((preference) =>
+    preference.type === type ? update(preference) : preference
+  ));
+
+  const toggleEmploymentPreference = (type: WorkerEmploymentPreferenceType) => {
+    if (employmentPreferences.some((preference) => preference.type === type)) {
+      const remaining = employmentPreferences
+        .filter((preference) => preference.type !== type)
+        .map((preference, index) => ({ ...preference, priority: index + 1 }));
+      setEmploymentPreferences(remaining);
+      if (activeEmploymentPreference === type) {
+        setActiveEmploymentPreference(remaining[0]?.type ?? "REGULAR_EMPLOYMENT");
+      }
+      return;
+    }
+
+    setActiveEmploymentPreference(type);
+    setEmploymentPreferences([
+      ...employmentPreferences,
+      createEmploymentPreferenceDraft(type, employmentPreferences.length + 1),
+    ]);
+  };
+
+  const moveEmploymentPreference = (type: WorkerEmploymentPreferenceType, offset: -1 | 1) => {
+    setEmploymentPreferences((current) => {
+      const from = current.findIndex((preference) => preference.type === type);
+      const to = from + offset;
+      if (from < 0 || to < 0 || to >= current.length) return current;
+      const reordered = [...current];
+      const [preference] = reordered.splice(from, 1);
+      reordered.splice(to, 0, preference);
+      return reordered.map((item, index) => ({ ...item, priority: index + 1 }));
     });
   };
 
@@ -562,6 +723,63 @@ export default function WorkerProfile() {
       shouldValidate: true,
     });
   };
+
+  const togglePreferenceValue = (
+    type: WorkerEmploymentPreferenceType,
+    field: "employmentTypes" | "selectedOptions" | "shiftPreferences",
+    value: string,
+  ) => updateEmploymentPreference(type, (preference) => ({
+    ...preference,
+    [field]: preference[field].includes(value)
+      ? preference[field].filter((item) => item !== value)
+      : [...preference[field], value],
+  }));
+
+  const toggleGigWorkOption = (serviceType: string) => updateEmploymentPreference("GIG_WORK", (preference) => {
+    const selected = preference.selectedOptions.includes(serviceType);
+    const option = GIG_WORK_OPTIONS.find((item) => item.value === serviceType);
+    return {
+      ...preference,
+      selectedOptions: selected
+        ? preference.selectedOptions.filter((item) => item !== serviceType)
+        : [...preference.selectedOptions, serviceType],
+      gigRates: selected
+        ? preference.gigRates.filter((rate) => rate.serviceType !== serviceType)
+        : [...preference.gigRates, {
+            serviceType,
+            rate: "",
+            rateUnit: option?.defaultUnit ?? "PER_JOB",
+            durationNote: "",
+          }],
+    };
+  });
+
+  const addRegularRate = () => updateEmploymentPreference("REGULAR_EMPLOYMENT", (preference) => ({
+    ...preference,
+    regularRates: [...preference.regularRates, { dutyHours: "", monthlySalary: "", rateType: "FIXED" }],
+  }));
+
+  const updateRegularRate = (index: number, data: Partial<RegularRateDraft>) =>
+    updateEmploymentPreference("REGULAR_EMPLOYMENT", (preference) => ({
+      ...preference,
+      regularRates: preference.regularRates.map((rate, currentIndex) =>
+        currentIndex === index ? { ...rate, ...data } : rate
+      ),
+    }));
+
+  const removeRegularRate = (index: number) =>
+    updateEmploymentPreference("REGULAR_EMPLOYMENT", (preference) => ({
+      ...preference,
+      regularRates: preference.regularRates.filter((_, currentIndex) => currentIndex !== index),
+    }));
+
+  const updateGigRate = (serviceType: string, data: Partial<GigRateDraft>) =>
+    updateEmploymentPreference("GIG_WORK", (preference) => ({
+      ...preference,
+      gigRates: preference.gigRates.map((rate) =>
+        rate.serviceType === serviceType ? { ...rate, ...data } : rate
+      ),
+    }));
 
   /* ------------------------------------------------------------------------ */
   /* Profile submit                                                           */
@@ -585,14 +803,43 @@ export default function WorkerProfile() {
       return;
     }
 
-    if (
-      !data.employmentTypes ||
-      data.employmentTypes.length === 0
-    ) {
-      toast.error(
-        "Please select at least one employment type."
-      );
+    const hadSavedPreferences = Boolean(existingProfile?.employmentPreferences?.length);
+    if (employmentPreferences.length === 0 && (!existingProfile || hadSavedPreferences)) {
+      toast.error("Select at least one employment preference.");
       return;
+    }
+
+    for (const preference of employmentPreferences) {
+      if (preference.type === "REGULAR_EMPLOYMENT") {
+        const rates = preference.regularRates.map((rate) => ({
+          dutyHours: Number(rate.dutyHours),
+          monthlySalary: Number(rate.monthlySalary),
+        }));
+        if (preference.employmentTypes.length === 0 || rates.length === 0 ||
+          rates.some((rate) => !Number.isFinite(rate.dutyHours) || rate.dutyHours < 1 || rate.dutyHours > 24 ||
+            !Number.isFinite(rate.monthlySalary) || rate.monthlySalary <= 0) ||
+          new Set(rates.map((rate) => rate.dutyHours)).size !== rates.length) {
+          toast.error("Complete Regular Employment arrangements and unique, valid duty-hour rates.");
+          return;
+        }
+      }
+      if (preference.type === "GIG_WORK") {
+        if (preference.selectedOptions.length === 0 ||
+          preference.gigRates.length !== preference.selectedOptions.length ||
+          preference.gigRates.some((rate) => !Number.isFinite(Number(rate.rate)) || Number(rate.rate) <= 0 || !rate.rateUnit)) {
+          toast.error("Select Gig Work options and enter a positive rate for each one.");
+          return;
+        }
+      }
+      if (preference.type === "LIVE_IN" && (
+        !preference.liveInDutyConfirmed || !preference.foodPreference ||
+        preference.accommodationProvided === undefined || !preference.weeklyOff ||
+        preference.nightResponsibility === undefined || preference.outstationWilling === undefined ||
+        !Number.isFinite(Number(preference.expectedMonthlySalary)) || Number(preference.expectedMonthlySalary) <= 0
+      )) {
+        toast.error("Complete the 24-hour Live-in details and expected monthly salary.");
+        return;
+      }
     }
 
     if (
@@ -614,9 +861,59 @@ export default function WorkerProfile() {
     try {
       setLoading(true);
 
+      const hasPreferenceUpdate = employmentPreferences.length > 0 || hadSavedPreferences;
+      const regularPreference = employmentPreferences.find(
+        (preference) => preference.type === "REGULAR_EMPLOYMENT",
+      );
+      const preferencePayload: WorkerEmploymentPreferencePayload[] = employmentPreferences.map((preference) => ({
+        type: preference.type,
+        priority: preference.priority,
+        employmentTypes: preference.type === "REGULAR_EMPLOYMENT" ? preference.employmentTypes : [],
+        selectedOptions: preference.type === "GIG_WORK" ? preference.selectedOptions : [],
+        dutyHourOptions: preference.type === "LIVE_IN"
+          ? (preference.liveInDutyConfirmed ? ["24_HOURS"] : [])
+          : preference.type === "REGULAR_EMPLOYMENT"
+            ? preference.regularRates.map((rate) => rate.dutyHours.trim())
+            : [],
+        shiftPreferences: preference.type === "REGULAR_EMPLOYMENT" ? preference.shiftPreferences : [],
+        regularRates: preference.type === "REGULAR_EMPLOYMENT"
+          ? preference.regularRates.map((rate) => ({
+              id: rate.id,
+              dutyHours: Number(rate.dutyHours),
+              monthlySalary: Number(rate.monthlySalary),
+              rateType: rate.rateType,
+            }))
+          : [],
+        gigRates: preference.type === "GIG_WORK"
+          ? preference.gigRates.map((rate) => ({
+              id: rate.id,
+              serviceType: rate.serviceType,
+              rate: Number(rate.rate),
+              rateUnit: rate.rateUnit,
+              durationNote: rate.durationNote || undefined,
+            }))
+          : [],
+        ...(preference.type === "LIVE_IN" && {
+          foodPreference: preference.foodPreference,
+          accommodationProvided: preference.accommodationProvided,
+          weeklyOff: preference.weeklyOff,
+          nightResponsibility: preference.nightResponsibility,
+          outstationWilling: preference.outstationWilling,
+          expectedMonthlySalary: Number(preference.expectedMonthlySalary),
+          joiningDate: preference.joiningDate || undefined,
+        }),
+      }));
+      const removedPreferenceTypes = (existingProfile?.employmentPreferences ?? [])
+        .map((preference: any) => preference.type as WorkerEmploymentPreferenceType)
+        .filter((type: WorkerEmploymentPreferenceType) => !selectedEmploymentPreferenceTypes.includes(type));
+
       const payload: UpdateWorkerProfilePayload = {
         ...data,
         ...(!existingProfile && { locations: newProfileLocations }),
+        ...(hasPreferenceUpdate && {
+          employmentPreferences: preferencePayload,
+          removedEmploymentPreferenceTypes: removedPreferenceTypes,
+        }),
 
         height:
           data.height !== undefined &&
@@ -684,8 +981,8 @@ export default function WorkerProfile() {
         dateOfBirth:
           data.dateOfBirth || undefined,
 
-        employmentTypes:
-          data.employmentTypes,
+        employmentTypes: regularPreference?.employmentTypes ??
+          (hasPreferenceUpdate ? [] : data.employmentTypes),
 
         workMode:
           data.workMode || undefined,
@@ -1546,82 +1843,6 @@ export default function WorkerProfile() {
                   />
                 </div>
 
-                {/* Employment */}
-                <div className="sm:col-span-2 space-y-3">
-
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label>
-                        Employment Preference{" "}
-                        <span className="text-red-500">
-                          *
-                        </span>
-                      </Label>
-
-                      <p className="text-sm text-neutral-500 mt-1">
-                        Select all employment types
-                        you are open to.
-                      </p>
-                    </div>
-
-                    {selectedEmploymentTypes.length >
-                      0 && (
-                      <Badge variant="secondary">
-                        {
-                          selectedEmploymentTypes.length
-                        }{" "}
-                        selected
-                      </Badge>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-
-                    {EMPLOYMENT_TYPES.map(
-                      (type) => {
-                        const selected =
-                          selectedEmploymentTypes.includes(
-                            type.value
-                          );
-
-                        return (
-                          <button
-                            key={type.value}
-                            type="button"
-                            aria-pressed={
-                              selected
-                            }
-                            onClick={() =>
-                              toggleEmploymentType(
-                                type.value
-                              )
-                            }
-                            className={`px-4 py-2 rounded-lg text-sm border transition-all ${
-                              selected
-                                ? "bg-white text-black border-white font-semibold shadow-sm"
-                                : "bg-transparent text-neutral-400 border-neutral-700 hover:border-neutral-400 hover:text-white"
-                            }`}
-                          >
-                            {selected &&
-                              "✓ "}
-                            {type.label}
-                          </button>
-                        );
-                      }
-                    )}
-
-                  </div>
-
-                  {selectedEmploymentTypes.length ===
-                    0 && (
-                    <p className="text-xs text-red-400">
-                      Select at least one employment
-                      type.
-                    </p>
-                  )}
-
-                </div>
-
                 {/* Work Mode */}
                 <div className="space-y-2">
                   <Label>
@@ -1867,6 +2088,284 @@ export default function WorkerProfile() {
                 />
               </div>
 
+            </Section>
+
+            <Section title="Employment Preferences">
+              <div className="space-y-2">
+                <p className="text-sm text-neutral-500">
+                  Select any one, two, or all three preferences. Priority 1 is your highest preference.
+                </p>
+                <p className="text-xs text-neutral-500">
+                  Your choices and priority help match you to suitable work. Fields appear only for selected preferences.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {EMPLOYMENT_PREFERENCE_CARDS.map((card) => {
+                  const preference = employmentPreferences.find((item) => item.type === card.type);
+                  const selected = Boolean(preference);
+                  return (
+                    <Card key={card.type} className={selected ? "border-white" : "border-neutral-800"}>
+                      <CardContent className="p-4 space-y-3">
+                        <button
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => toggleEmploymentPreference(card.type)}
+                          className="w-full text-left"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-semibold">{card.title}</p>
+                              <p className="mt-1 text-xs text-neutral-500">{card.description}</p>
+                            </div>
+                            <Badge variant={selected ? "default" : "outline"}>
+                              {selected ? `Priority ${preference!.priority}` : "Not selected"}
+                            </Badge>
+                          </div>
+                        </button>
+                        {selected && (
+                          <div className="flex flex-wrap items-center gap-2 border-t border-neutral-800 pt-3">
+                            <Button type="button" size="sm" variant="outline" onClick={() => setActiveEmploymentPreference(card.type)}>
+                              {activeEmploymentPreference === card.type ? "Configuring" : "Configure"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Raise ${card.title} priority`}
+                              disabled={preference!.priority === 1}
+                              onClick={() => moveEmploymentPreference(card.type, -1)}
+                            >
+                              ↑
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Lower ${card.title} priority`}
+                              disabled={preference!.priority === employmentPreferences.length}
+                              onClick={() => moveEmploymentPreference(card.type, 1)}
+                            >
+                              ↓
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={() => toggleEmploymentPreference(card.type)}>
+                              Remove
+                            </Button>
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+
+              {employmentPreferences.length === 0 && (
+                <p className="text-sm text-neutral-500">
+                  No new preference is selected. Existing legacy profiles can keep their current employment settings.
+                </p>
+              )}
+
+              {activePreference && (
+                <div className="space-y-5 rounded-lg border border-neutral-800 p-4">
+                  <div>
+                    <h3 className="font-semibold">
+                      {EMPLOYMENT_PREFERENCE_CARDS.find((card) => card.type === activePreference.type)?.title}
+                      {" · Priority "}{activePreference.priority}
+                    </h3>
+                  </div>
+
+                  {activePreference.type === "REGULAR_EMPLOYMENT" && (
+                    <>
+                      <div className="space-y-2">
+                        <Label>Employment arrangements</Label>
+                        <div className="flex flex-wrap gap-2">
+                          {EMPLOYMENT_TYPES.map((type) => {
+                            const selected = activePreference.employmentTypes.includes(type.value);
+                            return (
+                              <button
+                                key={type.value}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => togglePreferenceValue("REGULAR_EMPLOYMENT", "employmentTypes", type.value)}
+                                className={`rounded-full border px-3 py-1.5 text-sm ${selected ? "border-white bg-white font-semibold text-black" : "border-neutral-700 text-neutral-400"}`}
+                              >
+                                {type.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label>Duty shifts</Label>
+                        <div className="flex flex-wrap gap-2">
+                          {SHIFT_PREFERENCES.map((shift) => {
+                            const selected = activePreference.shiftPreferences.includes(shift.value);
+                            return (
+                              <button
+                                key={shift.value}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => togglePreferenceValue("REGULAR_EMPLOYMENT", "shiftPreferences", shift.value)}
+                                className={`rounded-full border px-3 py-1.5 text-sm ${selected ? "border-white bg-white font-semibold text-black" : "border-neutral-700 text-neutral-400"}`}
+                              >
+                                {shift.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <Label>Monthly rates</Label>
+                            <p className="text-xs text-neutral-500">Add one rate per duty duration. Duty hours must be unique.</p>
+                          </div>
+                          <Button type="button" size="sm" variant="outline" onClick={addRegularRate}>Add rate</Button>
+                        </div>
+                        {activePreference.regularRates.map((rate, index) => (
+                          <div key={rate.id ?? `regular-rate-${index}`} className="grid grid-cols-1 gap-3 rounded-md border border-neutral-800 p-3 sm:grid-cols-4">
+                            <div className="space-y-1">
+                              <Label>Duty hours</Label>
+                              <Input type="number" min="1" max="24" step="0.5" value={rate.dutyHours} onChange={(event) => updateRegularRate(index, { dutyHours: event.target.value })} />
+                            </div>
+                            <div className="space-y-1">
+                              <Label>Monthly salary (₹)</Label>
+                              <Input type="number" min="1" step="1" value={rate.monthlySalary} onChange={(event) => updateRegularRate(index, { monthlySalary: event.target.value })} />
+                            </div>
+                            <div className="space-y-1">
+                              <Label>Rate type</Label>
+                              <select className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm" value={rate.rateType} onChange={(event) => updateRegularRate(index, { rateType: event.target.value as "FIXED" | "NEGOTIABLE" })}>
+                                <option value="FIXED">Fixed</option>
+                                <option value="NEGOTIABLE">Negotiable</option>
+                              </select>
+                            </div>
+                            <div className="flex items-end">
+                              <Button type="button" variant="ghost" className="text-red-500" onClick={() => removeRegularRate(index)}>Remove rate</Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
+                  {activePreference.type === "GIG_WORK" && (
+                    <>
+                      <div className="space-y-2">
+                        <Label>Gig Work options</Label>
+                        <div className="flex flex-wrap gap-2">
+                          {GIG_WORK_OPTIONS.map((option) => {
+                            const selected = activePreference.selectedOptions.includes(option.value);
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => toggleGigWorkOption(option.value)}
+                                className={`rounded-full border px-3 py-1.5 text-sm ${selected ? "border-white bg-white font-semibold text-black" : "border-neutral-700 text-neutral-400"}`}
+                              >
+                                {option.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {activePreference.gigRates.map((rate) => (
+                        <div key={rate.id ?? rate.serviceType} className="grid grid-cols-1 gap-3 rounded-md border border-neutral-800 p-3 sm:grid-cols-4">
+                          <div className="space-y-1">
+                            <Label>{GIG_WORK_OPTIONS.find((option) => option.value === rate.serviceType)?.label ?? rate.serviceType}</Label>
+                            <Input type="number" min="0.01" step="0.01" value={rate.rate} placeholder="Rate amount" onChange={(event) => updateGigRate(rate.serviceType, { rate: event.target.value })} />
+                          </div>
+                          <div className="space-y-1">
+                            <Label>Rate unit</Label>
+                            <select className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm" value={rate.rateUnit} onChange={(event) => updateGigRate(rate.serviceType, { rateUnit: event.target.value })}>
+                              {GIG_RATE_UNITS.map((unit) => <option key={unit.value} value={unit.value}>{unit.label}</option>)}
+                            </select>
+                          </div>
+                          <div className="space-y-1">
+                            <Label>Duration / note (optional)</Label>
+                            <Input maxLength={200} value={rate.durationNote} onChange={(event) => updateGigRate(rate.serviceType, { durationNote: event.target.value })} placeholder="e.g. 3 hour visit" />
+                          </div>
+                          <div className="flex items-end">
+                            <Button type="button" variant="ghost" className="text-red-500" onClick={() => toggleGigWorkOption(rate.serviceType)}>Remove option</Button>
+                          </div>
+                        </div>
+                      ))}
+                      {activePreference.selectedOptions.length === 0 && (
+                        <p className="text-sm text-neutral-500">Choose one or more Gig Work options to add rates.</p>
+                      )}
+                    </>
+                  )}
+
+                  {activePreference.type === "LIVE_IN" && (
+                    <>
+                      <div className="flex items-center gap-3 rounded-md border border-neutral-800 p-3">
+                        <Checkbox
+                          id="live-in-duty-confirmed"
+                          checked={activePreference.liveInDutyConfirmed}
+                          onCheckedChange={(checked) => updateEmploymentPreference("LIVE_IN", (preference) => ({ ...preference, liveInDutyConfirmed: Boolean(checked) }))}
+                        />
+                        <Label htmlFor="live-in-duty-confirmed" className="cursor-pointer">I confirm this is a dedicated 24-hour Live-in duty</Label>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <Label>Food preference</Label>
+                          <select className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm" value={activePreference.foodPreference ?? ""} onChange={(event) => updateEmploymentPreference("LIVE_IN", (preference) => ({ ...preference, foodPreference: (event.target.value || undefined) as EmploymentPreferenceDraft["foodPreference"] }))}>
+                            <option value="">Choose food preference</option>
+                            <option value="VEG">Veg</option>
+                            <option value="NON_VEG">Non-Veg</option>
+                            <option value="BOTH">Both</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Weekly off</Label>
+                          <select className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm" value={activePreference.weeklyOff ?? ""} onChange={(event) => updateEmploymentPreference("LIVE_IN", (preference) => ({ ...preference, weeklyOff: event.target.value || undefined }))}>
+                            <option value="">Choose weekly off</option>
+                            {WEEKLY_OFF_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Expected monthly salary (₹)</Label>
+                          <Input type="number" min="1" step="1" value={activePreference.expectedMonthlySalary} onChange={(event) => updateEmploymentPreference("LIVE_IN", (preference) => ({ ...preference, expectedMonthlySalary: event.target.value }))} />
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Joining date (optional)</Label>
+                          <Input type="date" value={activePreference.joiningDate} onChange={(event) => updateEmploymentPreference("LIVE_IN", (preference) => ({ ...preference, joiningDate: event.target.value }))} />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                        {([
+                          ["accommodationProvided", "Accommodation provided"],
+                          ["nightResponsibility", "Night responsibility"],
+                          ["outstationWilling", "Outstation duty willingness"],
+                        ] as const).map(([field, label]) => (
+                          <div key={field} className="space-y-2">
+                            <Label>{label}</Label>
+                            <div className="flex gap-2">
+                              {[true, false].map((value) => (
+                                <Button
+                                  key={String(value)}
+                                  type="button"
+                                  size="sm"
+                                  variant={activePreference[field] === value ? "default" : "outline"}
+                                  aria-pressed={activePreference[field] === value}
+                                  onClick={() => updateEmploymentPreference("LIVE_IN", (preference) => ({ ...preference, [field]: value }))}
+                                >
+                                  {value ? "Yes" : "No"}
+                                </Button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </Section>
 
             {/* ---------------------------------------------------------------- */}

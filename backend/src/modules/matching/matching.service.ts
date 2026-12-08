@@ -1,5 +1,5 @@
 import prisma from "../../config/prisma";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, WorkerEmploymentPreferenceType } from "@prisma/client";
 import { customerWorkerSelect } from "../worker/worker.public";
 import { assertRequirementOwner } from "../requirement/requirement.access";
 import {
@@ -22,6 +22,8 @@ type RequirementForMatching = {
   subCategoryId: string;
   city: string;
   state: string | null;
+  businessModel?: "REGULAR_EMPLOYMENT" | "GIG_WORK" | "BULK_MANPOWER";
+  shiftTiming?: string | null;
   salaryBudget: number | null;
   minExperience: number;
   employmentTypes: string[];
@@ -63,7 +65,34 @@ const workerInclude = {
   },
 
   locations: true,
+  employmentPreferences: {
+    select: {
+      type: true,
+      priority: true,
+      employmentTypes: true,
+      shiftPreferences: true,
+      expectedMonthlySalary: true,
+      regularRates: { select: { dutyHours: true, monthlySalary: true } },
+    },
+  },
 } as const;
+
+const employmentPreferenceTypeForRequirement = (requirement: RequirementForMatching): WorkerEmploymentPreferenceType =>
+  requirement.shiftTiming === "LIVE_IN_24_HOURS"
+    ? "LIVE_IN"
+    : requirement.businessModel === "GIG_WORK"
+      ? "GIG_WORK"
+      : "REGULAR_EMPLOYMENT";
+
+const employmentPreferenceEligibilityWhere = (requirement: RequirementForMatching): Prisma.WorkerProfileWhereInput => ({
+  OR: [
+    // Workers without preference rows are legacy profiles and keep the old
+    // matching path. Once a worker has preference rows, the required model
+    // must be one they explicitly selected.
+    { employmentPreferences: { none: {} } },
+    { employmentPreferences: { some: { type: employmentPreferenceTypeForRequirement(requirement) } } },
+  ],
+});
 
 // ── Find Matching Workers ────────────────────────────────────────────────────
 
@@ -91,7 +120,10 @@ export const findMatchingWorkers = async (
           }
         : {}),
 
-      ...workerLocationWhere(requirement.city, requirement.state),
+      AND: [
+        workerLocationWhere(requirement.city, requirement.state),
+        employmentPreferenceEligibilityWhere(requirement),
+      ],
     },
 
     include: workerInclude,
@@ -130,16 +162,36 @@ export const findMatchingWorkers = async (
       !activeRequirementAssignmentIds.has(worker.id)
   );
 
+  const requiredPreferenceType = employmentPreferenceTypeForRequirement(requirement);
+  const matchedPreferences = new Map<string, (typeof eligibleWorkers)[number]["employmentPreferences"][number]>();
+  const preferencePriorities = new Map<string, number>();
+  for (const worker of eligibleWorkers) {
+    const preferences = worker.employmentPreferences ?? [];
+    if (preferences.length === 0) continue;
+    const preference = preferences.find((item) => item.type === requiredPreferenceType);
+    if (!preference) continue;
+    matchedPreferences.set(worker.id, preference);
+    preferencePriorities.set(worker.id, preference.priority);
+  }
+
   const matches: MatchResult[] = [];
   const locationMatchTypes = new Map<string, WorkerLocationMatchType>();
 
   for (const worker of eligibleWorkers) {
+    const savedPreferences = worker.employmentPreferences ?? [];
+    const matchedPreference = matchedPreferences.get(worker.id);
+    if (savedPreferences.length > 0 && !matchedPreference) continue;
+
     let score = 0;
     const reasons: string[] = [];
 
     // Required skill
     score += 40;
     reasons.push("Required work type matched");
+
+    if (matchedPreference) {
+      reasons.push(`Employment preference matched (priority ${matchedPreference.priority})`);
+    }
 
     // Location classification uses every matching saved row. Any matching
     // primary row makes this a primary match, independent of row order.
@@ -167,8 +219,13 @@ export const findMatchingWorkers = async (
     }
 
     // Salary
+    const preferenceSalary = matchedPreference?.type === "LIVE_IN"
+      ? matchedPreference.expectedMonthlySalary ?? worker.expectedSalary
+      : matchedPreference?.type === "REGULAR_EMPLOYMENT" && matchedPreference.regularRates.length > 0
+        ? Math.min(...matchedPreference.regularRates.map((rate) => rate.monthlySalary))
+        : worker.expectedSalary;
     if (requirement.salaryBudget !== null) {
-      if (worker.expectedSalary <= requirement.salaryBudget) {
+      if (preferenceSalary <= requirement.salaryBudget) {
         score += 10;
         reasons.push("Salary budget matched");
       } else {
@@ -180,12 +237,23 @@ export const findMatchingWorkers = async (
     // Employment type
     if (
       requirement.employmentTypes.length > 0 &&
-      worker.employmentTypes.some((type) =>
+      (matchedPreference?.type === "REGULAR_EMPLOYMENT"
+        ? matchedPreference.employmentTypes
+        : worker.employmentTypes).some((type) =>
         requirement.employmentTypes.includes(type)
       )
     ) {
       score += 10;
       reasons.push("Employment type matched");
+    }
+
+    if (
+      matchedPreference?.type === "REGULAR_EMPLOYMENT" &&
+      requirement.shiftTiming &&
+      matchedPreference.shiftPreferences?.includes(requirement.shiftTiming)
+    ) {
+      score += 5;
+      reasons.push("Preferred shift matched");
     }
 
     // Work mode
@@ -262,6 +330,15 @@ export const findMatchingWorkers = async (
       return b.score - a.score;
     }
 
+    // Preserve the score scale and use worker priority only when existing
+    // matching factors are equal. Legacy profiles retain eligibility and use
+    // the final fallback tier for ties with explicitly configured workers.
+    const aPreferencePriority = preferencePriorities.get(a.workerProfileId) ?? 4;
+    const bPreferencePriority = preferencePriorities.get(b.workerProfileId) ?? 4;
+    if (aPreferencePriority !== bPreferencePriority) {
+      return aPreferencePriority - bPreferencePriority;
+    }
+
     return (
       (workerRatings.get(b.workerProfileId) ?? 0) -
       (workerRatings.get(a.workerProfileId) ?? 0)
@@ -282,7 +359,10 @@ export const getRequirementMatchingExclusionSummary = async (
       requirement.preferredWorkerProfileId
         ? { id: requirement.preferredWorkerProfileId }
         : {}),
-      ...workerLocationWhere(requirement.city, requirement.state),
+      AND: [
+        workerLocationWhere(requirement.city, requirement.state),
+        employmentPreferenceEligibilityWhere(requirement),
+      ],
     },
     select: {
       id: true,
