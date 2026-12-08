@@ -4,6 +4,7 @@ export interface WorkerProfileCompletenessSource {
   experience?: number | null;
   expectedSalary?: number | null;
   employmentTypes?: unknown[] | null;
+  employmentPreferences?: unknown[] | null;
   workGeography?: string | null;
   preferredCountries?: string[] | null;
 }
@@ -17,7 +18,7 @@ export const getMissingWorkerProfileFields = (
       'at least one skill',
       'experience',
       'expected salary',
-      'at least one employment type',
+      'at least one employment preference',
     ];
   }
 
@@ -35,8 +36,8 @@ export const getMissingWorkerProfileFields = (
   ) {
     missing.push('expected salary');
   }
-  if (!profile.employmentTypes?.length) {
-    missing.push('at least one employment type');
+  if (!profile.employmentTypes?.length && !profile.employmentPreferences?.length) {
+    missing.push('at least one employment preference');
   }
   if (
     profile.workGeography === 'INTERNATIONAL' &&

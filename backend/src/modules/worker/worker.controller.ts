@@ -25,6 +25,8 @@ import {
   availabilitySchema,
   locationSchema,
   workerLocationsSchema,
+  workerLocationIdSchema,
+  workerLocationClassificationSchema,
 } from "./worker.validation";
 
 import { getPlatformPaymentInfo } from "../admin/admin.service";
@@ -153,10 +155,9 @@ export const addWorkerLocationHandler = async (
   res: Response
 ) => {
   try {
-    const data = workerLocationsSchema
-      .shape.locations
-      .element
-      .parse(req.body);
+    const { locations: [data] } = workerLocationsSchema.parse({
+      locations: [req.body],
+    });
 
     const location = await addWorkerLocation(
       req.user!.userId,
@@ -183,7 +184,7 @@ export const deleteWorkerLocationHandler = async (
     const location =
       await deleteWorkerLocation(
         req.user!.userId,
-        String(req.params.locationId)
+        workerLocationIdSchema.parse(req.params.locationId)
       );
 
     res.json({
@@ -203,10 +204,12 @@ export const setPrimaryWorkerLocationHandler = async (
   res: Response
 ) => {
   try {
+    const { isPrimary = true } = workerLocationClassificationSchema.parse(req.body ?? {});
     const location =
       await setPrimaryWorkerLocation(
         req.user!.userId,
-        String(req.params.locationId)
+        workerLocationIdSchema.parse(req.params.locationId),
+        isPrimary,
       );
 
     res.json({

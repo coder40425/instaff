@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 type WorkerLocationValue = {
   city: string | null;
   state: string | null;
+  isPrimary?: boolean;
 };
 
 type WorkerWithLocations = WorkerLocationValue & {
@@ -10,7 +11,7 @@ type WorkerWithLocations = WorkerLocationValue & {
 };
 
 const normalized = (value: string | null | undefined) =>
-  value?.trim().toLocaleLowerCase() ?? "";
+  value?.trim().toLowerCase() ?? "";
 
 const locationMatches = (
   location: WorkerLocationValue,
@@ -20,6 +21,32 @@ const locationMatches = (
   normalized(location.city) === normalized(city) &&
   (!normalized(state) || normalized(location.state) === normalized(state));
 
+export type WorkerLocationMatchType = "PRIMARY" | "SECONDARY" | "LEGACY" | "NONE";
+
+export const workerLocationMatchType = (
+  worker: WorkerWithLocations,
+  requirement: { city: string; state?: string | null },
+): WorkerLocationMatchType => {
+  const savedLocations = worker.locations ?? [];
+  if (savedLocations.length === 0) {
+    return locationMatches(worker, requirement.city, requirement.state)
+      ? "LEGACY"
+      : "NONE";
+  }
+
+  const matchingLocations = savedLocations.filter((location) =>
+    locationMatches(location, requirement.city, requirement.state)
+  );
+  if (matchingLocations.some((location) => location.isPrimary)) return "PRIMARY";
+  return matchingLocations.length > 0 ? "SECONDARY" : "NONE";
+};
+
+/** Primary location matches sort ahead of every secondary or legacy match. */
+export const compareWorkerLocationPriority = (
+  a: WorkerLocationMatchType,
+  b: WorkerLocationMatchType,
+) => Number(b === "PRIMARY") - Number(a === "PRIMARY");
+
 /**
  * Saved locations are authoritative when present. Legacy profile fields are
  * retained as a fallback for profiles that predate WorkerLocation rows.
@@ -27,16 +54,7 @@ const locationMatches = (
 export const workerMatchesRequirementLocation = (
   worker: WorkerWithLocations,
   requirement: { city: string; state?: string | null }
-) => {
-  const savedLocations = worker.locations ?? [];
-  const locations = savedLocations.length > 0
-    ? savedLocations
-    : [{ city: worker.city, state: worker.state }];
-
-  return locations.some((location) =>
-    locationMatches(location, requirement.city, requirement.state)
-  );
-};
+) => workerLocationMatchType(worker, requirement) !== "NONE";
 
 /** Build a Prisma filter with the same saved-location/legacy-fallback rule. */
 export const workerLocationWhere = (

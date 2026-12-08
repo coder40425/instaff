@@ -149,6 +149,7 @@ model WorkerProfile {
   preferredRequirements  Requirement[]          @relation("PreferredRequirementWorker")
   partnerId              String?
   partner                PartnerProfile?        @relation("WorkerPartner", fields: [partnerId], references: [id])
+  employmentPreferences WorkerEmploymentPreference[]
 
   @@index([partnerId])
 }
@@ -494,6 +495,74 @@ model ActivityLog {
   @@index([action, createdAt])
 }
 
+model WorkerEmploymentPreference {
+  id              String @id @default(cuid())
+  workerProfileId String
+
+  type     WorkerEmploymentPreferenceType
+  priority Int
+
+  // Regular Employment options
+  employmentTypes EmploymentType[] @default([])
+
+  // Gig Work selected services / formats
+  selectedOptions String[] @default([])
+
+  // Duty hours and shifts
+  dutyHourOptions  String[] @default([])
+  shiftPreferences String[] @default([])
+
+  // Live-in details
+  foodPreference        String?
+  accommodationProvided Boolean?
+  weeklyOff             String?
+  nightResponsibility   Boolean?
+  outstationWilling     Boolean?
+  expectedMonthlySalary Float?
+  joiningDate           DateTime?
+
+  workerProfile WorkerProfile @relation(fields: [workerProfileId],references: [id],onDelete: Cascade)
+
+  regularRates RegularEmploymentRate[]
+  gigRates     GigWorkRate[]
+
+  @@unique([workerProfileId, type])
+  @@unique([workerProfileId, priority])
+  @@index([workerProfileId])
+}
+
+enum RateNegotiability {
+  FIXED
+  NEGOTIABLE
+}
+
+model RegularEmploymentRate {
+  id           String @id @default(cuid())
+  preferenceId String
+
+  dutyHours    Float
+  monthlySalary Float
+  rateType     RateNegotiability @default(FIXED)
+
+  preference WorkerEmploymentPreference @relation(fields: [preferenceId], references: [id],onDelete: Cascade)
+
+  @@index([preferenceId])
+}
+
+model GigWorkRate {
+  id           String @id @default(cuid())
+  preferenceId String
+
+  serviceType  String
+  rate         Float
+  rateUnit     String
+  durationNote String?
+
+  preference WorkerEmploymentPreference @relation( fields: [preferenceId],references: [id], onDelete: Cascade)
+
+  @@index([preferenceId])
+}
+
 enum Role {
   CUSTOMER
   WORKER
@@ -501,6 +570,12 @@ enum Role {
   EMPLOYER
   PARTNER
   MINI_ADMIN
+}
+
+enum WorkerEmploymentPreferenceType {
+  REGULAR_EMPLOYMENT
+  GIG_WORK
+  LIVE_IN
 }
 
 enum BusinessModel {

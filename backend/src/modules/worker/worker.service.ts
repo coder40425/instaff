@@ -40,7 +40,128 @@ function mapProfileData(data: any, includeLegacyLocation = true) {
 }
 
 const normalizeLocationPart = (value: string | null | undefined) =>
-  value?.trim().toLocaleLowerCase() ?? "";
+  value?.trim().toLowerCase() ?? "";
+
+type WorkerLocationInput = {
+  city: string;
+  state?: string;
+  latitude?: number;
+  longitude?: number;
+  isPrimary?: boolean;
+};
+
+const normalizeWorkerLocationInputs = (
+  locations: WorkerLocationInput[],
+  makeFirstPrimaryWhenMissing = true,
+) => {
+  const seen = new Set<string>();
+  const hasExplicitClassification = locations.some(
+    (location) => location.isPrimary !== undefined,
+  );
+
+  const normalizedLocations = locations.map((location) => {
+    const city = location.city.trim();
+    const state = location.state?.trim() || null;
+    if (!city) throw new Error("City is required");
+
+    const key = `${normalizeLocationPart(city)}\u0000${normalizeLocationPart(state)}`;
+    if (seen.has(key)) throw new Error("This worker location already exists");
+    seen.add(key);
+
+    return {
+      city,
+      state,
+      latitude: location.latitude ?? null,
+      longitude: location.longitude ?? null,
+      isPrimary: location.isPrimary === true,
+    };
+  });
+
+  if (
+    makeFirstPrimaryWhenMissing &&
+    !hasExplicitClassification &&
+    normalizedLocations.length > 0
+  ) {
+    normalizedLocations[0].isPrimary = true;
+  }
+
+  return normalizedLocations;
+};
+
+const addWorkerLocationsToProfile = async (
+  tx: Prisma.TransactionClient,
+  profile: {
+    id: string;
+    city: string | null;
+    state: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  },
+  inputs: WorkerLocationInput[],
+) => {
+  let existingLocations = await tx.workerLocation.findMany({
+    where: { workerProfileId: profile.id },
+  });
+
+  if (existingLocations.length === 0 && profile.city?.trim()) {
+    const legacyLocation = await tx.workerLocation.create({
+      data: {
+        workerProfileId: profile.id,
+        city: profile.city.trim(),
+        state: profile.state,
+        latitude: profile.latitude,
+        longitude: profile.longitude,
+        isPrimary: true,
+      },
+    });
+    existingLocations = [legacyLocation];
+  }
+
+  const requestedLocations = normalizeWorkerLocationInputs(
+    inputs,
+    existingLocations.length === 0,
+  );
+
+  for (const requested of requestedLocations) {
+    const duplicate = existingLocations.some((location) =>
+      normalizeLocationPart(location.city) === normalizeLocationPart(requested.city) &&
+      normalizeLocationPart(location.state) === normalizeLocationPart(requested.state)
+    );
+    if (duplicate) throw new Error("This worker location already exists");
+  }
+
+  const hadExistingLocations = existingLocations.length > 0;
+
+  let representativeLocation: {
+    city: string;
+    state: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  } | null = null;
+
+  for (const location of requestedLocations) {
+    const created = await tx.workerLocation.create({
+      data: {
+        ...location,
+        workerProfileId: profile.id,
+      },
+    });
+    if (location.isPrimary) representativeLocation = created;
+    else if (!representativeLocation) representativeLocation = created;
+  }
+
+  if (representativeLocation && (!hadExistingLocations || requestedLocations.some((location) => location.isPrimary))) {
+    await tx.workerProfile.update({
+      where: { id: profile.id },
+      data: {
+        city: representativeLocation.city,
+        state: representativeLocation.state,
+        latitude: representativeLocation.latitude,
+        longitude: representativeLocation.longitude,
+      },
+    });
+  }
+};
 
 const syncLegacyLocationInput = async (
   tx: Prisma.TransactionClient,
@@ -123,29 +244,231 @@ const syncLegacyLocationInput = async (
       : matchingLocation?.longitude ?? (sameAsLegacy ? profile.longitude : null),
   };
 
-  await tx.workerLocation.updateMany({
-    where: { workerProfileId: profile.id, isPrimary: true },
-    data: { isPrimary: false },
-  });
-
-  const primaryLocation = matchingLocation
+  const representativeLocation = matchingLocation
     ? await tx.workerLocation.update({
         where: { id: matchingLocation.id },
-        data: { ...locationData, isPrimary: true },
+        data: locationData,
       })
     : await tx.workerLocation.create({
-        data: { ...locationData, workerProfileId: profile.id, isPrimary: true },
+        data: {
+          ...locationData,
+          workerProfileId: profile.id,
+          isPrimary: locations.length === 0,
+        },
       });
 
   await tx.workerProfile.update({
     where: { id: profile.id },
     data: {
-      city: primaryLocation.city,
-      state: primaryLocation.state,
-      latitude: primaryLocation.latitude,
-      longitude: primaryLocation.longitude,
+      city: representativeLocation.city,
+      state: representativeLocation.state,
+      latitude: representativeLocation.latitude,
+      longitude: representativeLocation.longitude,
     },
   });
+};
+
+const employmentPreferenceInclude = {
+  regularRates: { orderBy: { dutyHours: "asc" as const } },
+  gigRates: { orderBy: { serviceType: "asc" as const } },
+} as const;
+
+const persistRegularEmploymentRates = async (
+  tx: Prisma.TransactionClient,
+  preferenceId: string,
+  currentRates: Array<{ id: string }>,
+  requestedRates: Array<{
+    id?: string;
+    dutyHours: number;
+    monthlySalary: number;
+    rateType: "FIXED" | "NEGOTIABLE";
+  }>,
+) => {
+  const currentIds = new Set(currentRates.map((rate) => rate.id));
+  const retainedIds: string[] = [];
+
+  for (const rate of requestedRates) {
+    const { id, ...data } = rate;
+    if (id) {
+      if (!currentIds.has(id)) throw new Error("Regular rate does not belong to this preference");
+      await tx.regularEmploymentRate.update({ where: { id }, data });
+      retainedIds.push(id);
+    } else {
+      const created = await tx.regularEmploymentRate.create({
+        data: { ...data, preferenceId },
+        select: { id: true },
+      });
+      retainedIds.push(created.id);
+    }
+  }
+
+  await tx.regularEmploymentRate.deleteMany({
+    where: { preferenceId, ...(retainedIds.length > 0 && { id: { notIn: retainedIds } }) },
+  });
+};
+
+const persistGigWorkRates = async (
+  tx: Prisma.TransactionClient,
+  preferenceId: string,
+  currentRates: Array<{ id: string }>,
+  requestedRates: Array<{
+    id?: string;
+    serviceType: string;
+    rate: number;
+    rateUnit: string;
+    durationNote?: string;
+  }>,
+) => {
+  const currentIds = new Set(currentRates.map((rate) => rate.id));
+  const retainedIds: string[] = [];
+
+  for (const rate of requestedRates) {
+    const { id, ...data } = rate;
+    if (id) {
+      if (!currentIds.has(id)) throw new Error("Gig rate does not belong to this preference");
+      await tx.gigWorkRate.update({ where: { id }, data });
+      retainedIds.push(id);
+    } else {
+      const created = await tx.gigWorkRate.create({
+        data: { ...data, preferenceId },
+        select: { id: true },
+      });
+      retainedIds.push(created.id);
+    }
+  }
+
+  await tx.gigWorkRate.deleteMany({
+    where: { preferenceId, ...(retainedIds.length > 0 && { id: { notIn: retainedIds } }) },
+  });
+};
+
+const preferencePersistenceData = (preference: any, priority: number) => ({
+  priority,
+  employmentTypes: preference.type === "REGULAR_EMPLOYMENT" ? preference.employmentTypes : [],
+  selectedOptions: preference.type === "GIG_WORK" ? preference.selectedOptions : [],
+  dutyHourOptions: preference.type === "LIVE_IN"
+    ? ["24_HOURS"]
+    : preference.type === "REGULAR_EMPLOYMENT"
+      ? preference.regularRates.map((rate: { dutyHours: number }) => String(rate.dutyHours))
+      : [],
+  shiftPreferences: preference.type === "REGULAR_EMPLOYMENT" ? preference.shiftPreferences : [],
+  foodPreference: preference.type === "LIVE_IN" ? preference.foodPreference : null,
+  accommodationProvided: preference.type === "LIVE_IN" ? preference.accommodationProvided : null,
+  weeklyOff: preference.type === "LIVE_IN" ? preference.weeklyOff : null,
+  nightResponsibility: preference.type === "LIVE_IN" ? preference.nightResponsibility : null,
+  outstationWilling: preference.type === "LIVE_IN" ? preference.outstationWilling : null,
+  expectedMonthlySalary: preference.type === "LIVE_IN" ? preference.expectedMonthlySalary : null,
+  joiningDate: preference.type === "LIVE_IN" && preference.joiningDate
+    ? new Date(preference.joiningDate)
+    : null,
+});
+
+/** Upsert supplied preferences, explicitly remove deselected types, and keep all other rows. */
+const persistWorkerEmploymentPreferences = async (
+  tx: Prisma.TransactionClient,
+  workerProfileId: string,
+  requestedPreferences: any[] = [],
+  removedTypes: string[] = [],
+) => {
+  const existingPreferences = await tx.workerEmploymentPreference.findMany({
+    where: { workerProfileId },
+    include: employmentPreferenceInclude,
+  });
+  const existingByType = new Map(existingPreferences.map((preference) => [preference.type, preference]));
+  const requestedByType = new Map(requestedPreferences.map((preference) => [preference.type, preference]));
+
+  for (const type of removedTypes) {
+    const existing = existingByType.get(type as typeof existingPreferences[number]["type"]);
+    if (existing) {
+      await tx.workerEmploymentPreference.delete({ where: { id: existing.id } });
+      existingByType.delete(type as typeof existingPreferences[number]["type"]);
+    }
+  }
+
+  const mergedPreferences: Array<{
+    existing: (typeof existingPreferences)[number] | null;
+    requested: any;
+    type: (typeof existingPreferences)[number]["type"];
+    priority: number;
+  }> = [...existingByType.values()].map((existing) => {
+    const requested = requestedByType.get(existing.type);
+    return {
+      existing,
+      requested,
+      type: existing.type,
+      priority: requested?.priority ?? existing.priority,
+    };
+  });
+  for (const requested of requestedPreferences) {
+    if (!existingByType.has(requested.type)) {
+      mergedPreferences.push({ existing: null, requested, type: requested.type, priority: requested.priority });
+    }
+  }
+
+  if (requestedPreferences.length === 0 && removedTypes.length > 0) {
+    mergedPreferences
+      .sort((a, b) => a.priority - b.priority)
+      .forEach((preference, index) => { preference.priority = index + 1; });
+  }
+
+  const priorities = mergedPreferences.map((preference) => preference.priority);
+  if (new Set(priorities).size !== priorities.length ||
+    [...priorities].sort((a, b) => a - b).some((priority, index) => priority !== index + 1)) {
+    throw new Error("Selected employment preference priorities must be unique and consecutive from 1");
+  }
+
+  if (existingByType.size > 0) {
+    await tx.workerEmploymentPreference.updateMany({
+      where: { workerProfileId },
+      data: { priority: { increment: 100 } },
+    });
+  }
+
+  for (const item of mergedPreferences) {
+    const requested = item.requested;
+    if (!requested) {
+      await tx.workerEmploymentPreference.update({
+        where: { id: item.existing!.id },
+        data: { priority: item.priority },
+      });
+      continue;
+    }
+
+    const data = preferencePersistenceData(requested, item.priority);
+    const saved = item.existing
+      ? await tx.workerEmploymentPreference.update({ where: { id: item.existing.id }, data })
+      : await tx.workerEmploymentPreference.create({ data: { workerProfileId, type: item.type, ...data } });
+
+    const currentPreference = item.existing;
+    if (requested.type === "REGULAR_EMPLOYMENT") {
+      await persistRegularEmploymentRates(
+        tx,
+        saved.id,
+        currentPreference?.regularRates ?? [],
+        requested.regularRates ?? [],
+      );
+      if (currentPreference?.gigRates.length) {
+        await tx.gigWorkRate.deleteMany({ where: { preferenceId: saved.id } });
+      }
+    } else if (requested.type === "GIG_WORK") {
+      await persistGigWorkRates(
+        tx,
+        saved.id,
+        currentPreference?.gigRates ?? [],
+        requested.gigRates ?? [],
+      );
+      if (currentPreference?.regularRates.length) {
+        await tx.regularEmploymentRate.deleteMany({ where: { preferenceId: saved.id } });
+      }
+    } else {
+      if (currentPreference?.regularRates.length) {
+        await tx.regularEmploymentRate.deleteMany({ where: { preferenceId: saved.id } });
+      }
+      if (currentPreference?.gigRates.length) {
+        await tx.gigWorkRate.deleteMany({ where: { preferenceId: saved.id } });
+      }
+    }
+  }
 };
 
 const workerInclude = {
@@ -173,6 +496,11 @@ const workerInclude = {
       isPrimary: "desc" as const,
     },
   },
+
+  employmentPreferences: {
+    orderBy: { priority: "asc" as const },
+    include: employmentPreferenceInclude,
+  },
 } as const;
 
 // ── Profile functions ─────────────────────────────────────────────────────────
@@ -184,36 +512,63 @@ export const createWorkerProfile = async (userId: string, data: any) => {
   if (!data.aadhaarNumber) throw new Error("Aadhaar number is required");
   if (!data.skillIds || data.skillIds.length === 0) throw new Error("At least one skill is required");
 
-  const profile = await prisma.workerProfile.create({
-    data: {
-      userId,
-      aadhaarNumber:  data.aadhaarNumber as string,
-      experience:     data.experience    ?? 0,
-      expectedSalary: data.expectedSalary ?? 0,
-      ...mapProfileData(data),
-      ...(data.city?.trim() && {
-        locations: {
-          create: {
-            city: data.city.trim(),
-            state: data.state?.trim() || null,
-            latitude: data.latitude ?? null,
-            longitude: data.longitude ?? null,
+  const locations = normalizeWorkerLocationInputs(
+    data.locations?.length
+      ? data.locations
+      : data.city?.trim()
+        ? [{
+            city: data.city,
+            state: data.state,
+            latitude: data.latitude,
+            longitude: data.longitude,
             isPrimary: true,
-          },
-        },
-      }),
-    },
-  });
+          }]
+        : [],
+  );
+  const representativeLocation = locations.find((location) => location.isPrimary) ?? locations[0];
+  const regularPreference = data.employmentPreferences?.find(
+    (preference: any) => preference.type === "REGULAR_EMPLOYMENT",
+  );
 
-  await prisma.workerSkill.createMany({
-    data: (data.skillIds as string[]).map((subCategoryId: string) => ({
-      workerProfileId: profile.id,
-      subCategoryId,
-    })),
-    skipDuplicates: true,
-  });
+  return prisma.$transaction(async (tx) => {
+    const profile = await tx.workerProfile.create({
+      data: {
+        userId,
+        aadhaarNumber: data.aadhaarNumber as string,
+        experience: data.experience ?? 0,
+        expectedSalary: data.expectedSalary ?? 0,
+        employmentTypes: data.employmentTypes ?? regularPreference?.employmentTypes ?? [],
+        ...mapProfileData(data),
+        ...(representativeLocation && {
+          city: representativeLocation.city,
+          state: representativeLocation.state,
+          latitude: representativeLocation.latitude,
+          longitude: representativeLocation.longitude,
+        }),
+        ...(locations.length > 0 && {
+          locations: { create: locations },
+        }),
+      },
+    });
 
-  return prisma.workerProfile.findUnique({ where: { id: profile.id }, include: workerInclude });
+    await tx.workerSkill.createMany({
+      data: (data.skillIds as string[]).map((subCategoryId: string) => ({
+        workerProfileId: profile.id,
+        subCategoryId,
+      })),
+      skipDuplicates: true,
+    });
+
+    if (data.employmentPreferences?.length) {
+      await persistWorkerEmploymentPreferences(
+        tx,
+        profile.id,
+        data.employmentPreferences,
+      );
+    }
+
+    return tx.workerProfile.findUnique({ where: { id: profile.id }, include: workerInclude });
+  });
 };
 
 export const getWorkerProfile = async (userId: string) => {
@@ -307,13 +662,8 @@ export const addWorkerLocation = async (
       existingLocations = [legacyLocation];
     }
 
-    const shouldBePrimary = data.isPrimary === true || existingLocations.length === 0;
-    if (shouldBePrimary) {
-      await tx.workerLocation.updateMany({
-        where: { workerProfileId: profile.id },
-        data: { isPrimary: false },
-      });
-    }
+    const hadExistingLocations = existingLocations.length > 0;
+    const shouldBePrimary = data.isPrimary ?? !hadExistingLocations;
 
     const location = await tx.workerLocation.create({
       data: {
@@ -326,7 +676,7 @@ export const addWorkerLocation = async (
       },
     });
 
-    if (shouldBePrimary) {
+    if (shouldBePrimary || !hadExistingLocations) {
       await tx.workerProfile.update({
         where: { id: profile.id },
         data: {
@@ -345,48 +695,54 @@ export const addWorkerLocation = async (
 export const deleteWorkerLocation = async (
   userId: string,
   locationId: string
-) => {
-  const profile = await prisma.workerProfile.findUnique({
-    where: {
-      userId,
-    },
-    select: {
-      id: true,
-    },
+) => prisma.$transaction(async (tx) => {
+  const profile = await tx.workerProfile.findUnique({
+    where: { userId },
+    select: { id: true, city: true, state: true, latitude: true, longitude: true },
   });
+  if (!profile) throw new Error("Worker profile not found");
 
-  if (!profile) {
-    throw new Error("Worker profile not found");
+  const location = await tx.workerLocation.findFirst({
+    where: { id: locationId, workerProfileId: profile.id },
+  });
+  if (!location) throw new Error("Location not found");
+
+  const locations = await tx.workerLocation.findMany({
+    where: { workerProfileId: profile.id },
+    orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+  });
+  if (locations.length <= 1) {
+    throw new Error("At least one work location must remain on your profile");
   }
 
-  const location =
-    await prisma.workerLocation.findFirst({
-      where: {
-        id: locationId,
-        workerProfileId: profile.id,
+  const wasLegacyRepresentative =
+    normalizeLocationPart(profile.city) === normalizeLocationPart(location.city) &&
+    normalizeLocationPart(profile.state) === normalizeLocationPart(location.state);
+  const replacementRepresentative = locations.find(
+    (candidate) => candidate.id !== locationId && candidate.isPrimary,
+  ) ?? locations.find((candidate) => candidate.id !== locationId);
+
+  const deleted = await tx.workerLocation.delete({ where: { id: locationId } });
+
+  if (wasLegacyRepresentative && replacementRepresentative) {
+    await tx.workerProfile.update({
+      where: { id: profile.id },
+      data: {
+        city: replacementRepresentative.city,
+        state: replacementRepresentative.state,
+        latitude: replacementRepresentative.latitude,
+        longitude: replacementRepresentative.longitude,
       },
     });
-
-  if (!location) {
-    throw new Error("Location not found");
   }
 
-  if (location.isPrimary) {
-    throw new Error(
-      "Primary location cannot be deleted. Set another location as primary first."
-    );
-  }
-
-  return prisma.workerLocation.delete({
-    where: {
-      id: locationId,
-    },
-  });
-};
+  return deleted;
+}, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
 export const setPrimaryWorkerLocation = async (
   userId: string,
-  locationId: string
+  locationId: string,
+  isPrimary = true,
 ) => {
   return prisma.$transaction(async (tx) => {
     const profile = await tx.workerProfile.findUnique({
@@ -400,26 +756,23 @@ export const setPrimaryWorkerLocation = async (
     });
     if (!location) throw new Error("Location not found");
 
-    await tx.workerLocation.updateMany({
-      where: { workerProfileId: profile.id },
-      data: { isPrimary: false },
-    });
-
-    const primaryLocation = await tx.workerLocation.update({
+    const updatedLocation = await tx.workerLocation.update({
       where: { id: locationId },
-      data: { isPrimary: true },
+      data: { isPrimary },
     });
-    await tx.workerProfile.update({
-      where: { id: profile.id },
-      data: {
-        city: primaryLocation.city,
-        state: primaryLocation.state,
-        latitude: primaryLocation.latitude,
-        longitude: primaryLocation.longitude,
-      },
-    });
+    if (isPrimary) {
+      await tx.workerProfile.update({
+        where: { id: profile.id },
+        data: {
+          city: updatedLocation.city,
+          state: updatedLocation.state,
+          latitude: updatedLocation.latitude,
+          longitude: updatedLocation.longitude,
+        },
+      });
+    }
 
-    return primaryLocation;
+    return updatedLocation;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 };
 
@@ -428,12 +781,42 @@ export const updateWorkerProfile = async (userId: string, data: any) => {
   if (!existing) return createWorkerProfile(userId, data);
 
   await prisma.$transaction(async (tx) => {
+    const current = await tx.workerProfile.findUnique({
+      where: { userId },
+      select: { id: true, city: true, state: true, latitude: true, longitude: true },
+    });
+    if (!current) throw new Error("Worker profile not found");
+
     await tx.workerProfile.update({
       where: { userId },
       data: mapProfileData(data, false),
     });
-    await syncLegacyLocationInput(tx, existing, data);
-  });
+
+    if (data.locations?.length) {
+      await addWorkerLocationsToProfile(tx, current, data.locations);
+    }
+    await syncLegacyLocationInput(tx, current, data);
+
+    if (data.employmentPreferences !== undefined || data.removedEmploymentPreferenceTypes?.length) {
+      await persistWorkerEmploymentPreferences(
+        tx,
+        current.id,
+        data.employmentPreferences ?? [],
+        data.removedEmploymentPreferenceTypes ?? [],
+      );
+
+      const regularPreference = await tx.workerEmploymentPreference.findFirst({
+        where: { workerProfileId: current.id, type: "REGULAR_EMPLOYMENT" },
+        select: { employmentTypes: true },
+      });
+      if (regularPreference || data.removedEmploymentPreferenceTypes?.includes("REGULAR_EMPLOYMENT")) {
+        await tx.workerProfile.update({
+          where: { id: current.id },
+          data: { employmentTypes: regularPreference?.employmentTypes ?? [] },
+        });
+      }
+    }
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
   if (data.skillIds && data.skillIds.length > 0) {
     await prisma.workerSkill.deleteMany({ where: { workerProfileId: existing.id } });

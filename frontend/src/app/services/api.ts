@@ -392,9 +392,10 @@ export const workerService = {
     return response.data.data;
   },
 
-  setPrimaryLocation: async (locationId: string) => {
+  setPrimaryLocation: async (locationId: string, isPrimary = true) => {
     const response = await api.patch(
-      `/worker/locations/${locationId}/primary`
+      `/worker/locations/${locationId}/primary`,
+      { isPrimary },
     );
 
     return response.data.data;
@@ -590,6 +591,41 @@ export const adminService = {
   },
 };
 
+export type WorkerEmploymentPreferenceType = "REGULAR_EMPLOYMENT" | "GIG_WORK" | "LIVE_IN";
+
+export type RegularEmploymentRatePayload = {
+  id?: string;
+  dutyHours: number;
+  monthlySalary: number;
+  rateType: "FIXED" | "NEGOTIABLE";
+};
+
+export type GigWorkRatePayload = {
+  id?: string;
+  serviceType: string;
+  rate: number;
+  rateUnit: string;
+  durationNote?: string;
+};
+
+export type WorkerEmploymentPreferencePayload = {
+  type: WorkerEmploymentPreferenceType;
+  priority: number;
+  employmentTypes?: string[];
+  selectedOptions?: string[];
+  dutyHourOptions?: string[];
+  shiftPreferences?: string[];
+  regularRates?: RegularEmploymentRatePayload[];
+  gigRates?: GigWorkRatePayload[];
+  foodPreference?: "VEG" | "NON_VEG" | "BOTH";
+  accommodationProvided?: boolean;
+  weeklyOff?: string;
+  nightResponsibility?: boolean;
+  outstationWilling?: boolean;
+  expectedMonthlySalary?: number;
+  joiningDate?: string;
+};
+
 export type UpdateWorkerProfilePayload = {
   aadhaarNumber?: string;
   profilePhotoUrl?: string;
@@ -605,6 +641,8 @@ export type UpdateWorkerProfilePayload = {
   expectedSalary?: number;
 
   employmentTypes?: string[];
+  employmentPreferences?: WorkerEmploymentPreferencePayload[];
+  removedEmploymentPreferenceTypes?: WorkerEmploymentPreferenceType[];
   workMode?: string;
   workGeography?: string;
   preferredCountries?: string[];
@@ -623,6 +661,13 @@ export type UpdateWorkerProfilePayload = {
   state?: string;
   latitude?: number;
   longitude?: number;
+  locations?: Array<{
+    city: string;
+    state?: string;
+    latitude?: number;
+    longitude?: number;
+    isPrimary?: boolean;
+  }>;
 };
 
 export const profileService = {
