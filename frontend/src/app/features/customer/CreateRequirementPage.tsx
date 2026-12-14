@@ -84,6 +84,8 @@ export default function CreateRequirementPage() {
   const [isReviewingBulk, setIsReviewingBulk] = useState(false);
   const [bulkReviewPayload, setBulkReviewPayload] = useState<CreateRequirementPayload | null>(null);
   const isBulkManpower = selectedModel === 'BULK_MANPOWER';
+  const isGigWork = selectedModel === 'GIG_WORK';
+  const isLiveIn = selectedModel === 'LIVE_IN_24_HOURS';
   // Optional: customer may arrive here from a worker's profile with a
   // preferred worker already chosen (mirrors CreateBookingPage's pattern).
   const preferredWorker: Worker | undefined = location.state?.worker;
@@ -137,18 +139,20 @@ export default function CreateRequirementPage() {
     }
 
     const payload: CreateRequirementPayload = {
-      businessModel: isBulkManpower ? 'BULK_MANPOWER' : 'REGULAR_EMPLOYMENT',
+      businessModel: selectedModel!,
       categoryId: data.categoryId,
       subCategoryId: data.subCategoryId,
       city: data.city,
       state: data.state || undefined,
       address: data.address || undefined,
-      shiftTiming: data.shiftTiming || undefined,
+      shiftTiming: isLiveIn ? 'LIVE_IN_24_HOURS' : data.shiftTiming || undefined,
       salaryBudget: data.salaryBudget ? Number(data.salaryBudget) : undefined,
       minExperience: data.minExperience ? Number(data.minExperience) : undefined,
       joiningDate: data.joiningDate,
       requiredWorkerCount: isBulkManpower ? Number(data.requiredWorkerCount) : 1,
-      employmentTypes: data.employmentTypes && data.employmentTypes.length > 0 ? data.employmentTypes : undefined,
+      employmentTypes: (selectedModel === 'REGULAR_EMPLOYMENT' || isBulkManpower) && data.employmentTypes?.length
+        ? data.employmentTypes
+        : undefined,
       workMode: isBulkManpower ? undefined : data.workMode || undefined,
       workGeography: isBulkManpower ? undefined : data.workGeography || undefined,
       preferredCountries: isBulkManpower ? undefined : data.preferredCountries && data.preferredCountries.length > 0 ? data.preferredCountries : undefined,
@@ -182,15 +186,22 @@ export default function CreateRequirementPage() {
       {
         model: 'GIG_WORK',
         title: 'Gig Work',
-        subtitle: 'Book a Service',
-        description: 'Book a worker for a one-time or recurring service.',
-        available: !isPartner,
+        subtitle: 'Post an Opportunity',
+        description: 'Publish a service opportunity and review interested workers before choosing one.',
+        available: true,
       },
       {
         model: 'BULK_MANPOWER',
         title: 'Bulk Manpower',
         subtitle: 'Hire a Team',
         description: 'Request multiple workers for a team or workforce need.',
+        available: true,
+      },
+      {
+        model: 'LIVE_IN_24_HOURS',
+        title: 'Live-in 24 Hours',
+        subtitle: 'Hire Live-in Staff',
+        description: 'Find a worker who has selected the dedicated 24-hour Live-in preference.',
         available: true,
       },
     ];
@@ -215,21 +226,13 @@ export default function CreateRequirementPage() {
             </Card>
           )}
 
-          <div className="grid gap-4 md:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {choices.map((choice) => (
               <button
                 key={choice.model}
                 type="button"
                 disabled={!choice.available}
                 onClick={() => {
-                  if (choice.model === 'GIG_WORK') {
-                    if (preferredWorker) {
-                      navigate('/booking/create', { state: { worker: preferredWorker } });
-                    } else {
-                      navigate('/customer/home');
-                    }
-                    return;
-                  }
                   if (choice.model === 'BULK_MANPOWER') {
                     setValue('requiredWorkerCount', 2);
                     setValue('backupPoolSize', 0);
@@ -238,6 +241,9 @@ export default function CreateRequirementPage() {
                     setValue('workGeography', undefined);
                     setIsReviewingBulk(false);
                     setBulkReviewPayload(null);
+                  }
+                  if (choice.model === 'LIVE_IN_24_HOURS') {
+                    setValue('shiftTiming', 'LIVE_IN_24_HOURS');
                   }
                   setSelectedModel(choice.model);
                 }}
@@ -261,7 +267,7 @@ export default function CreateRequirementPage() {
   return (
     <PageLayout>
       <div className="max-w-2xl mx-auto space-y-6 px-1 sm:px-0">
-        {isBulkManpower && (
+        {
           <Button type="button" variant="ghost" className="-ml-2" onClick={() => {
             setSelectedModel(null);
             setIsReviewingBulk(false);
@@ -270,19 +276,29 @@ export default function CreateRequirementPage() {
           }}>
             ← Back to business models
           </Button>
-        )}
+        }
         <div className="flex items-start gap-3">
           <div className="hidden sm:flex w-11 h-11 rounded-xl bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 items-center justify-center flex-shrink-0">
             <ClipboardList className="w-5 h-5 text-neutral-700 dark:text-neutral-300" />
           </div>
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-              {isBulkManpower ? 'Bulk Manpower – Team Hiring' : 'Regular Employment – Staff Hiring'}
+              {isBulkManpower
+                ? 'Bulk Manpower – Team Hiring'
+                : isGigWork
+                  ? 'Gig Work – Service Opportunity'
+                  : isLiveIn
+                    ? 'Live-in 24 Hours – Staff Hiring'
+                    : 'Regular Employment – Staff Hiring'}
             </h1>
             <p className="text-neutral-600 dark:text-neutral-400 mt-1 text-sm sm:text-base">
               {isBulkManpower
                 ? 'Request one group of workers for the same role, work location, shift and employment arrangement.'
-                : "Tell us what kind of worker(s) you need — we'll match and assign candidates."}
+                : isGigWork
+                  ? 'Publish a service opportunity. Workers can express interest, and you can review candidates after Admin verification.'
+                  : isLiveIn
+                    ? 'Find workers who selected the dedicated 24-hour Live-in employment preference.'
+                    : "Tell us what kind of worker(s) you need — we'll match and assign candidates."}
             </p>
           </div>
         </div>
@@ -400,7 +416,7 @@ export default function CreateRequirementPage() {
                 <Input id="joiningDate" type="date" {...register('joiningDate', { required: 'Joining date is required' })} />
                 {errors.joiningDate && <p className="text-sm text-red-500">{errors.joiningDate.message}</p>}
               </div>
-              <div className="space-y-2">
+              {!isLiveIn && <div className="space-y-2">
                 <Label>{isBulkManpower ? 'Common shift for all workers' : 'Shift Timing'}{isBulkManpower && <span className="text-red-500"> *</span>}</Label>
                 <Controller
                   name="shiftTiming"
@@ -425,10 +441,10 @@ export default function CreateRequirementPage() {
                   )}
                 />
                 {errors.shiftTiming && <p className="text-sm text-red-500">{errors.shiftTiming.message}</p>}
-              </div>
+              </div>}
               <div className="space-y-2">
                 <Label htmlFor="salaryBudget" className="flex items-center gap-1.5">
-                  <IndianRupee className="w-3.5 h-3.5 text-neutral-500" /> {isBulkManpower ? 'Salary/budget (optional)' : 'Salary Budget (₹/month)'}
+                  <IndianRupee className="w-3.5 h-3.5 text-neutral-500" /> {isBulkManpower || isGigWork ? 'Budget (optional)' : 'Salary Budget (₹/month)'}
                 </Label>
                 <Input id="salaryBudget" type="number" min={isBulkManpower ? 0.01 : undefined} placeholder="e.g. 15000" {...register('salaryBudget', {
                   valueAsNumber: true,
@@ -516,7 +532,7 @@ export default function CreateRequirementPage() {
               </div>
             )}
 
-            <div className="space-y-2">
+            {(selectedModel === 'REGULAR_EMPLOYMENT' || isBulkManpower) && <div className="space-y-2">
               <Label>{isBulkManpower ? 'Common employment arrangement' : 'Employment Types'}{isBulkManpower && <span className="text-red-500"> *</span>}</Label>
               {isBulkManpower && <p className="text-sm text-neutral-500">Choose one arrangement for every worker in this group.</p>}
               <div className="flex flex-wrap gap-2">
@@ -547,14 +563,16 @@ export default function CreateRequirementPage() {
                 })}
               </div>
               {errors.employmentTypes && <p className="text-sm text-red-500">{errors.employmentTypes.message}</p>}
-            </div>
+            </div>}
           </Section>
 
           <Section title={isBulkManpower ? 'Matching and backup pool' : 'Candidate matching'}>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">
               {isBulkManpower
-                ? 'We will build a pool for the requested workers plus the backup count. Each worker must accept an offer before they are assigned.'
-                : 'This requirement is for one staff member. We’ll match a primary candidate and keep a backup pool available.'}
+                ? 'We will build a pool for the requested workers plus the backup count. Each worker must confirm before they are assigned.'
+                : isGigWork
+                  ? 'Workers can review this opportunity and express interest. Admin verifies and shortlists candidates before customer selection.'
+                  : 'We’ll match eligible workers first. Admin reviews interested and available candidates before you choose.'}
             </p>
             {(isBulkManpower || !preferredWorker) && (
               <div className="space-y-2">

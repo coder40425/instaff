@@ -1,5 +1,5 @@
 import { Response } from "express";
-import { ZodError } from "zod";
+import { ZodError, z } from "zod";
 import { AuthRequest } from "../../middleware/authMiddleware";
 import {
   approveMiniAdminWorker,
@@ -32,6 +32,9 @@ import {
   reassignMiniAdminBooking,
   updateMiniAdminPartnerStatus,
   updateMiniAdminComplaint,
+  designateMiniAdminRequirementCandidate,
+  verifyMiniAdminRequirementCandidate,
+  transitionMiniAdminRequirementDuty,
 } from "./mini-admin.service";
 import { miniAdminPartnerStatusSchema } from "./mini-admin.validation";
 
@@ -394,6 +397,60 @@ export const cancelMiniAdminAssignmentReplacementHandler = async (req: AuthReque
       userId,
       String(req.params.requirementId),
       String(req.params.replacementRequestId)
+    );
+    return res.json({ success: true, data });
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+};
+
+export const verifyMiniAdminRequirementCandidateHandler = async (req: AuthRequest, res: Response) => {
+  const userId = requireMiniAdminId(req, res);
+  if (!userId) return;
+  try {
+    const data = await verifyMiniAdminRequirementCandidate(
+      userId,
+      String(req.params.requirementId),
+      String(req.params.candidateId),
+    );
+    return res.json({ success: true, data });
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+};
+
+export const designateMiniAdminRequirementCandidateHandler = async (req: AuthRequest, res: Response) => {
+  const userId = requireMiniAdminId(req, res);
+  if (!userId) return;
+  try {
+    const input = z.object({ designation: z.enum(["PRIMARY", "BACKUP"]) }).strict().parse(req.body);
+    const data = await designateMiniAdminRequirementCandidate(
+      userId,
+      String(req.params.requirementId),
+      String(req.params.candidateId),
+      input.designation,
+    );
+    return res.json({ success: true, data });
+  } catch (error) {
+    return errorResponse(res, error);
+  }
+};
+
+export const transitionMiniAdminRequirementDutyHandler = async (req: AuthRequest, res: Response) => {
+  const userId = requireMiniAdminId(req, res);
+  if (!userId) return;
+  try {
+    const input = z.object({
+      status: z.enum(["JOINED", "ACTIVE_DUTY", "COMPLETED"]),
+      reason: z.string().trim().max(1000).optional(),
+      nextFollowUpAt: z.string().datetime().optional(),
+    }).strict().parse(req.body);
+    const data = await transitionMiniAdminRequirementDuty(
+      userId,
+      String(req.params.requirementId),
+      String(req.params.candidateId),
+      input.status,
+      input,
     );
     return res.json({ success: true, data });
   } catch (error) {

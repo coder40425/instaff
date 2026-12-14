@@ -2,6 +2,7 @@ import prisma from "../../config/prisma";
 import { Prisma } from "@prisma/client";
 import { releaseWorkerAvailabilityIfIdle } from "../matching/assignment.service";
 import { workerMatchesRequirementLocation } from "../../utils/workerLocation";
+import { updateWorkerRequirementProgress } from "../requirement/lifecycle.service";
 
 // ── Helper: build Prisma-safe update data ─────────────────────────────────────
 
@@ -531,9 +532,30 @@ export const createWorkerProfile = async (userId: string, data: any) => {
   );
 
   return prisma.$transaction(async (tx) => {
+    const invitedUser = await tx.user.findUnique({
+      where: { id: userId },
+      select: { phone: true, email: true },
+    });
+    if (!invitedUser) throw new Error("Worker account not found");
+    const acceptedInvitation = await tx.partnerWorkerInvitation.findFirst({
+      where: {
+        acceptedAt: { not: null },
+        revokedAt: null,
+        acceptedWorkerProfileId: null,
+        OR: [
+          { invitedPhone: invitedUser.phone },
+          ...(invitedUser.email ? [{ invitedEmail: invitedUser.email }] : []),
+        ],
+        partnerProfile: { status: "APPROVED" },
+      },
+      select: { id: true, partnerProfileId: true },
+      orderBy: { acceptedAt: "desc" },
+    });
+
     const profile = await tx.workerProfile.create({
       data: {
         userId,
+        ...(acceptedInvitation ? { partnerId: acceptedInvitation.partnerProfileId } : {}),
         aadhaarNumber: data.aadhaarNumber as string,
         experience: data.experience ?? 0,
         expectedSalary: data.expectedSalary ?? 0,
@@ -550,6 +572,19 @@ export const createWorkerProfile = async (userId: string, data: any) => {
         }),
       },
     });
+
+    if (acceptedInvitation) {
+      const linkedInvitation = await tx.partnerWorkerInvitation.updateMany({
+        where: {
+          id: acceptedInvitation.id,
+          acceptedWorkerProfileId: null,
+          acceptedAt: { not: null },
+          revokedAt: null,
+        },
+        data: { acceptedWorkerProfileId: profile.id },
+      });
+      if (linkedInvitation.count !== 1) throw new Error("Partner invitation was already linked to another worker profile");
+    }
 
     await tx.workerSkill.createMany({
       data: (data.skillIds as string[]).map((subCategoryId: string) => ({
@@ -855,9 +890,9 @@ export const updateAvailability = async (userId: string, isAvailable: boolean) =
         tx.requirementCandidate.findFirst({
           where: {
             workerProfileId: existing.id,
-            status: "ASSIGNED",
+            status: { in: ["ASSIGNED", "JOINED", "ACTIVE_DUTY"] },
             replacementRequestsCurrent: { none: { status: "RESOLVED" } },
-            requirement: { status: { in: ["OPEN", "MATCHING", "FILLED"] } },
+            requirement: { status: { in: ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "FILLED", "IN_PROGRESS"] } },
           },
           select: { id: true },
         }),
@@ -928,6 +963,15 @@ const requirementOfferSelect = {
   matchScore: true,
   matchReason: true,
   offeredAt: true,
+  notifiedAt: true,
+  interestedAt: true,
+  availabilityConfirmedAt: true,
+  shortlistedAt: true,
+  customerAcceptedAt: true,
+  finalConfirmedAt: true,
+  joinedAt: true,
+  startedAt: true,
+  completedAt: true,
   acceptedAt: true,
   assignedAt: true,
   rejectedAt: true,
@@ -1016,13 +1060,15 @@ export const getWorkerRequirementOffers = async (
     where: {
       workerProfileId: profile.id,
       status: {
-        in: ["OFFERED", "ASSIGNED", "REJECTED", "EXPIRED"],
+        in: [
+          "RECOMMENDED", "INTERESTED", "AVAILABILITY_CONFIRMED", "SHORTLISTED",
+          "PRIMARY", "BACKUP", "CUSTOMER_ACCEPTED", "OFFERED", "FINAL_CONFIRMED",
+          "ASSIGNED", "JOINED", "ACTIVE_DUTY", "COMPLETED", "REJECTED", "EXPIRED",
+        ],
       },
     },
     select: requirementOfferSelect,
-    orderBy: {
-      offeredAt: "desc",
-    },
+    orderBy: { updatedAt: "desc" },
   });
 
   return candidates.map(({
@@ -1179,7 +1225,7 @@ export const acceptWorkerRequirementOffer = async (
       (!replacementRequest &&
         !["OPEN", "MATCHING"].includes(candidate.requirement.status)) ||
       (replacementRequest &&
-        !["OPEN", "MATCHING", "FILLED"].includes(candidate.requirement.status))
+        !["OPEN", "MATCHING", "CUSTOMER_REVIEW", "FILLED", "IN_PROGRESS"].includes(candidate.requirement.status))
     ) {
       throw new Error("Requirement offer is no longer available");
     }
@@ -1344,6 +1390,13 @@ export const rejectWorkerRequirementOffer = async (
   userId: string,
   candidateId: string
 ) => {
+  const currentCandidate = await prisma.requirementCandidate.findFirst({
+    where: { id: candidateId, workerProfile: { userId } },
+    select: { status: true },
+  });
+  if (currentCandidate && currentCandidate.status !== "OFFERED") {
+    return updateWorkerRequirementProgress(userId, candidateId, "REJECTED");
+  }
   const profile = await prisma.workerProfile.findUnique({
     where: { userId },
     select: { id: true },

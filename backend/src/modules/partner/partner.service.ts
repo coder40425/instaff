@@ -7,7 +7,7 @@ import {
 } from "./partner.constants";
 import type { PartnerProfileUpdate } from "./partner.validation";
 
-const ACTIVE_REQUIREMENT_STATUSES = ["OPEN", "MATCHING", "FILLED"] as const;
+const ACTIVE_REQUIREMENT_STATUSES = ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "FILLED", "IN_PROGRESS"] as const;
 const ACTIVE_BOOKING_STATUSES = ["ACCEPTED", "IN_PROGRESS"] as const;
 
 type WorkerStatusSource = {
@@ -36,11 +36,11 @@ const resolveWorkerOperationalStatuses = async (
     prisma.requirementCandidate.findMany({
       where: {
         workerProfileId: { in: workerIds },
-        status: "ASSIGNED",
+        status: { in: ["ASSIGNED", "JOINED", "ACTIVE_DUTY"] },
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
         requirement: { status: { in: [...ACTIVE_REQUIREMENT_STATUSES] } },
       },
-      select: { workerProfileId: true },
+      select: { workerProfileId: true, status: true },
     }),
     prisma.booking.findMany({
       where: {
@@ -52,8 +52,9 @@ const resolveWorkerOperationalStatuses = async (
   ]);
 
   const busyWorkerIds = new Set(activeAssignments.map((assignment) => assignment.workerProfileId));
+  const onDutyWorkerIds = new Set(activeAssignments.filter((assignment) => assignment.status === "ACTIVE_DUTY").map((assignment) => assignment.workerProfileId));
   const workerIdByUserId = new Map(workers.map((worker) => [worker.userId, worker.id]));
-  const onDutyWorkerIds = new Set(
+  const onDutyBookingWorkerIds = new Set(
     activeBookings
       .filter((booking) => booking.status === "IN_PROGRESS" && booking.startedAt !== null)
       .map((booking) => workerIdByUserId.get(booking.workerId))
@@ -67,7 +68,7 @@ const resolveWorkerOperationalStatuses = async (
   return new Map(
     workers.map((worker) => {
       let status: PartnerWorkerOperationalStatus | null = null;
-      if (onDutyWorkerIds.has(worker.id)) status = "ON_DUTY";
+      if (onDutyWorkerIds.has(worker.id) || onDutyBookingWorkerIds.has(worker.id)) status = "ON_DUTY";
       else if (busyWorkerIds.has(worker.id)) status = "BUSY";
       else if (worker.isSuspended) status = "SUSPENDED";
       else if (worker.isVerified) status = worker.isAvailable ? "AVAILABLE" : "OFFLINE";
@@ -283,11 +284,11 @@ export const getPartnerDashboardSummary = async (
   const [statuses, openRequirements, pendingOffers, confirmedAssignments, upcomingAssignments, openReplacementRequests, associatedWorkerReviews] = await Promise.all([
     resolveWorkerOperationalStatuses(workers),
     prisma.requirement.count({
-      where: { ...requirementOwner, status: { in: ["OPEN", "MATCHING"] } },
+      where: { ...requirementOwner, status: { in: ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "IN_PROGRESS"] } },
     }),
     prisma.requirementCandidate.count({
       where: {
-        status: "OFFERED",
+        status: { in: ["OFFERED", "CUSTOMER_ACCEPTED"] },
         requirement: {
           ...requirementOwner,
           status: { in: [...ACTIVE_REQUIREMENT_STATUSES] },
@@ -297,7 +298,7 @@ export const getPartnerDashboardSummary = async (
     }),
     prisma.requirementCandidate.count({
       where: {
-        status: "ASSIGNED",
+        status: { in: ["ASSIGNED", "JOINED", "ACTIVE_DUTY"] },
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
         requirement: {
           ...requirementOwner,
@@ -307,7 +308,7 @@ export const getPartnerDashboardSummary = async (
     }),
     prisma.requirementCandidate.count({
       where: {
-        status: "ASSIGNED",
+        status: { in: ["ASSIGNED", "JOINED", "ACTIVE_DUTY"] },
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
         requirement: {
           ...requirementOwner,
@@ -388,66 +389,6 @@ const lockApprovedPartner = async (
   if (!partner) throw new Error("Partner profile not found");
   return partner;
 };
-
-export const associateWorker = async (
-  partnerProfileId: string,
-  workerProfileId: string
-) =>
-  prisma.$transaction(async (tx) => {
-    const partner = await lockApprovedPartner(tx, partnerProfileId);
-    const worker = await tx.workerProfile.findUnique({
-      where: { id: workerProfileId },
-      select: {
-        id: true,
-        partnerId: true,
-        isVerified: true,
-        isSuspended: true,
-      },
-    });
-
-    if (!worker) throw new Error("Worker not found");
-    if (!worker.isVerified) throw new Error("Worker is not verified");
-    if (worker.isSuspended) throw new Error("Worker is suspended");
-    if (worker.partnerId === partnerProfileId) {
-      return tx.workerProfile.findUniqueOrThrow({
-        where: { id: workerProfileId },
-        select: customerWorkerSelect,
-      });
-    }
-    if (worker.partnerId) {
-      throw new Error("Worker is already associated with another Partner");
-    }
-
-    const currentCount = await tx.workerProfile.count({
-      where: { partnerId: partnerProfileId },
-    });
-    const limit = effectivePartnerWorkerLimit(
-      partner.partnerType as PartnerType,
-      partner.workerLimit
-    );
-    if (limit !== null && currentCount >= limit) {
-      throw new Error(`Partner worker limit of ${limit} has been reached`);
-    }
-
-    const updated = await tx.workerProfile.updateMany({
-      where: {
-        id: workerProfileId,
-        partnerId: null,
-        isVerified: true,
-        isSuspended: false,
-      },
-      data: { partnerId: partnerProfileId },
-    });
-
-    if (updated.count !== 1) {
-      throw new Error("Worker is no longer eligible for association");
-    }
-
-    return tx.workerProfile.findUniqueOrThrow({
-      where: { id: workerProfileId },
-      select: customerWorkerSelect,
-    });
-  });
 
 export const removeAssociatedWorker = async (
   partnerProfileId: string,

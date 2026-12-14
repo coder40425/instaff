@@ -11,6 +11,7 @@ import { Label } from '../../../components/ui/label';
 import { crmService, categoryService } from '../../../services/api';
 import type {
   AssignmentMode,
+  BusinessModel,
   CrmRequirementFilters,
   RequirementStatus,
 } from '../../../types';
@@ -29,7 +30,9 @@ const REQUIREMENT_STATUS_LABELS: Record<RequirementStatus, string> = {
   DRAFT: 'Draft',
   OPEN: 'Open',
   MATCHING: 'Matching',
+  CUSTOMER_REVIEW: 'Customer Review',
   FILLED: 'Filled',
+  IN_PROGRESS: 'In Progress',
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
   EXPIRED: 'Expired',
@@ -39,7 +42,9 @@ const REQUIREMENT_STATUS_STYLES: Record<RequirementStatus, string> = {
   DRAFT: 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400',
   OPEN: 'bg-blue-100 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300',
   MATCHING: 'bg-amber-100 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300',
+  CUSTOMER_REVIEW: 'bg-purple-100 dark:bg-purple-900/20 text-purple-700 dark:text-purple-300',
   FILLED: 'bg-green-100 dark:bg-green-900/20 text-green-700 dark:text-green-300',
+  IN_PROGRESS: 'bg-teal-100 dark:bg-teal-900/20 text-teal-700 dark:text-teal-300',
   COMPLETED: 'bg-black dark:bg-white text-white dark:text-black',
   CANCELLED: 'bg-red-100 dark:bg-red-900/20 text-red-700 dark:text-red-300',
   EXPIRED: 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400',
@@ -51,11 +56,20 @@ const ASSIGNMENT_MODE_LABELS: Record<AssignmentMode, string> = {
   BULK_WORKFORCE: 'Bulk Workforce',
 };
 
+const BUSINESS_MODEL_LABELS: Record<BusinessModel, string> = {
+  REGULAR_EMPLOYMENT: 'Regular Employment',
+  GIG_WORK: 'Gig Work',
+  BULK_MANPOWER: 'Bulk Manpower',
+  LIVE_IN_24_HOURS: 'Live-in 24 Hours',
+};
+
 const STATUS_FILTER_OPTIONS = [
   'DRAFT',
   'OPEN',
   'MATCHING',
+  'CUSTOMER_REVIEW',
   'FILLED',
+  'IN_PROGRESS',
   'COMPLETED',
   'CANCELLED',
 ] as const;
@@ -408,9 +422,7 @@ export default function CrmRequirements() {
                             >
                               <td className="px-4 py-3 lg:px-6">
                                 <p className="font-medium">{shortId(req.id)}</p>
-                                {req.businessModel === 'BULK_MANPOWER' && (
-                                  <Badge variant="outline" className="mt-1">Bulk Manpower</Badge>
-                                )}
+                                <Badge variant="outline" className="mt-1">{BUSINESS_MODEL_LABELS[req.businessModel]}</Badge>
                                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
                                   {formatDate(req.createdAt)}
                                 </p>
@@ -499,9 +511,7 @@ export default function CrmRequirements() {
                                   {shortId(req.id)}
                                   {req.category?.name ? ` · ${req.category.name}` : ''}
                                 </p>
-                                {req.businessModel === 'BULK_MANPOWER' && (
-                                  <Badge variant="outline" className="mt-1">Bulk Manpower</Badge>
-                                )}
+                                <Badge variant="outline" className="mt-1">{BUSINESS_MODEL_LABELS[req.businessModel]}</Badge>
                               </div>
                               <StatusBadge status={req.status} />
                             </div>

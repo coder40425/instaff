@@ -1,7 +1,6 @@
 import { Response } from "express";
 import { PartnerRequest } from "../../middleware/partnerMiddleware";
 import {
-  associateWorker,
   getPartnerDashboardSummary,
   getOwnPartnerProfile,
   listAssociatedWorkers,
@@ -9,6 +8,12 @@ import {
   updateOwnPartnerProfile,
 } from "./partner.service";
 import { partnerProfileUpdateSchema } from "./partner.validation";
+import { partnerWorkerInvitationSchema } from "./partner.validation";
+import {
+  createPartnerWorkerInvitation,
+  listPartnerWorkerInvitations,
+  revokePartnerWorkerInvitation,
+} from "./partner-invitation.service";
 
 export const ownProfile = async (req: PartnerRequest, res: Response) => {
   try {
@@ -50,24 +55,42 @@ export const dashboardSummary = async (req: PartnerRequest, res: Response) => {
   }
 };
 
-export const addAssociatedWorker = async (req: PartnerRequest, res: Response) => {
-  try {
-    const worker = await associateWorker(
-      req.partnerProfileId!,
-      String(req.body.workerProfileId || "")
-    );
-    return res.status(201).json({ success: true, data: worker });
-  } catch (error: any) {
-    return res.status(400).json({ success: false, message: error.message });
-  }
-};
-
 export const deleteAssociatedWorker = async (req: PartnerRequest, res: Response) => {
   try {
     const result = await removeAssociatedWorker(
       req.partnerProfileId!,
       String(req.params.workerProfileId)
     );
+    return res.json({ success: true, data: result });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const workerInvitations = async (req: PartnerRequest, res: Response) => {
+  try {
+    const invitations = await listPartnerWorkerInvitations(req.partnerProfileId!);
+    return res.json({ success: true, data: invitations });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const inviteWorker = async (req: PartnerRequest, res: Response) => {
+  try {
+    const input = partnerWorkerInvitationSchema.parse(req.body);
+    const invitation = await createPartnerWorkerInvitation(req.partnerProfileId!, input);
+    return res.status(201).json({ success: true, data: invitation });
+  } catch (error: any) {
+    const message = error.issues?.[0]?.message || error.message || "Unable to create invitation";
+    const status = error.issues ? 400 : message.includes("not approved") ? 403 : 400;
+    return res.status(status).json({ success: false, message });
+  }
+};
+
+export const revokeWorkerInvitation = async (req: PartnerRequest, res: Response) => {
+  try {
+    const result = await revokePartnerWorkerInvitation(req.partnerProfileId!, String(req.params.invitationId));
     return res.json({ success: true, data: result });
   } catch (error: any) {
     return res.status(400).json({ success: false, message: error.message });

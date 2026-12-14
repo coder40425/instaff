@@ -2,12 +2,14 @@ import express from "express";
 import { authMiddleware } from "../../middleware/authMiddleware";
 import { authorizeRoles } from "../../middleware/roleMiddleware";
 import {
-  addAssociatedWorker,
   associatedWorkers,
   dashboardSummary,
   deleteAssociatedWorker,
   ownProfile,
   updateOwnProfile,
+  inviteWorker,
+  revokeWorkerInvitation,
+  workerInvitations,
 } from "./partner.controller";
 import { requireApprovedPartner } from "../../middleware/partnerMiddleware";
 
@@ -22,7 +24,9 @@ router.put("/profile", updateOwnProfile);
 // Worker association is an operational capability and requires approval.
 router.get("/dashboard-summary", requireApprovedPartner, dashboardSummary);
 router.get("/workers", requireApprovedPartner, associatedWorkers);
-router.post("/workers", requireApprovedPartner, addAssociatedWorker);
+router.get("/worker-invitations", requireApprovedPartner, workerInvitations);
+router.post("/worker-invitations", requireApprovedPartner, inviteWorker);
+router.post("/worker-invitations/:invitationId/revoke", requireApprovedPartner, revokeWorkerInvitation);
 router.delete(
   "/workers/:workerProfileId",
   requireApprovedPartner,

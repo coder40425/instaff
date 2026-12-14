@@ -8,6 +8,7 @@ import LandingPage from './features/landing/LandingPage';
 import LoginPage from './features/auth/LoginPage';
 import RegisterPage from './features/auth/RegisterPage';
 import MiniAdminInvitationPage from './features/auth/MiniAdminInvitationPage';
+import PartnerWorkerInvitationPage from './features/auth/PartnerWorkerInvitationPage';
 
 import CustomerDashboard from './features/customer/CustomerDashboard';
 import CustomerHome from './features/customer/CustomerHome';
@@ -15,6 +16,7 @@ import WorkerDetailsPage from './features/customer/WorkerDetailsPage';
 import CreateBookingPage from './features/customer/CreateBookingPage';
 import CreateRequirementPage from './features/customer/CreateRequirementPage';
 import RequirementDetailsPage from './features/customer/RequirementDetailsPage';
+import CustomerRequirementsPage from './features/customer/CustomerRequirementsPage';
 import MyBookingsPage from './features/customer/MyBookingsPage';
 import CustomerProfile from './features/customer/CustomerProfile';
 import ComplaintsPage from './features/customer/ComplaintsPage';
@@ -162,12 +164,14 @@ function AppRoutes() {
       <Route path="/auth/login" element={<LoginPage />} />
       <Route path="/auth/register" element={<RegisterPage />} />
       <Route path="/mini-admin/accept-invitation" element={<MiniAdminInvitationPage />} />
+      <Route path="/partner/worker-invitation" element={<PartnerWorkerInvitationPage />} />
 
       <Route path="/customer" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><CustomerDashboard /></ProtectedRoute>} />
       <Route path="/customer/home" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><CustomerHome /></ProtectedRoute>} />
       <Route path="/workers/:id" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><WorkerDetailsPage /></ProtectedRoute>} />
       <Route path="/booking/create" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><CreateBookingPage /></ProtectedRoute>} />
       <Route path="/customer/requirements/new" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><CreateRequirementPage /></ProtectedRoute>} />
+      <Route path="/customer/requirements" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><CustomerRequirementsPage /></ProtectedRoute>} />
       <Route path="/customer/requirements/:id" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><RequirementDetailsPage /></ProtectedRoute>} />
       <Route path="/customer/bookings" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><MyBookingsPage /></ProtectedRoute>} />
       <Route path="/customer/profile" element={<ProtectedRoute allowedRoles={['CUSTOMER']}><CustomerProfile /></ProtectedRoute>} />

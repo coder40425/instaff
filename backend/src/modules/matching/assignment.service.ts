@@ -3,16 +3,14 @@ import prisma from "../../config/prisma";
 import { customerWorkerSelect } from "../worker/worker.public";
 import { workerMatchesRequirementLocation } from "../../utils/workerLocation";
 import { assertRequirementOwner } from "../requirement/requirement.access";
-import { recordMiniAdminAction } from "../audit/activity-log.service";
+import { recordMiniAdminAction, recordRequirementActivity } from "../audit/activity-log.service";
 import {
   findMatchingWorkers,
   getRequirementMatchingExclusionSummary,
 } from "./matching.service";
 
-const ACTIVE_REQUIREMENT_STATUSES = ["OPEN", "MATCHING", "FILLED"] as const;
+const ACTIVE_REQUIREMENT_STATUSES = ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "FILLED", "IN_PROGRESS"] as const;
 const ASSIGNABLE_CANDIDATE_STATUSES = [
-  "RECOMMENDED",
-  "SHORTLISTED",
   "PRIMARY",
   "BACKUP",
 ] as const;
@@ -51,9 +49,9 @@ export const releaseWorkerAvailabilityIfIdle = async (
     tx.requirementCandidate.findFirst({
       where: {
         workerProfileId: worker.id,
-        status: "ASSIGNED",
+        status: { in: ["ASSIGNED", "JOINED", "ACTIVE_DUTY"] },
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
-        requirement: { status: { in: [...ACTIVE_REQUIREMENT_STATUSES] } },
+        requirement: { status: { in: ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "FILLED", "IN_PROGRESS"] } },
       },
       select: { id: true },
     }),
@@ -84,22 +82,31 @@ export const buildAssignmentPool = async (
     throw new Error("Requirement not found");
   }
 
-  await assertRequirementOwner(userId, requirement, isAdmin);
+  const requirementActor = await assertRequirementOwner(userId, requirement, isAdmin);
 
   if (
-    requirement.status === "CANCELLED" ||
-    requirement.status === "COMPLETED" ||
-    requirement.status === "FILLED"
+    !["OPEN", "MATCHING", "CUSTOMER_REVIEW", "IN_PROGRESS"].includes(requirement.status)
   ) {
     throw new Error(
       "Requirement is no longer available"
     );
   }
 
+  const occupiedPositions = await prisma.requirementCandidate.count({
+    where: {
+      requirementId,
+      status: { in: ["CUSTOMER_ACCEPTED", "FINAL_CONFIRMED", "ASSIGNED", "JOINED", "ACTIVE_DUTY", "COMPLETED"] },
+    },
+  });
+  const remainingPrimaryPositions = Math.max(0, requirement.requiredWorkerCount - occupiedPositions);
+  if (remainingPrimaryPositions === 0) {
+    throw new Error("All requested worker positions are already accepted or assigned");
+  }
+
   const currentlyEligibleWorkers = await findMatchingWorkers(requirement);
   if (currentlyEligibleWorkers.length === 0) {
     if (requirement.assignmentMode === "BULK_WORKFORCE") {
-      const requiredPoolSize = requirement.requiredWorkerCount + requirement.backupPoolSize;
+      const requiredPoolSize = remainingPrimaryPositions + requirement.backupPoolSize;
       throw new Error(`Insufficient candidates for this bulk requirement: 0 of ${requiredPoolSize} requested workers and backups are currently eligible.`);
     }
     throw new Error(await getRequirementMatchingExclusionSummary(requirement));
@@ -117,14 +124,7 @@ export const buildAssignmentPool = async (
           in: currentlyEligibleWorkers.map((worker) => worker.workerProfileId),
         },
 
-        status: {
-          in: [
-            "RECOMMENDED",
-            "SHORTLISTED",
-            "PRIMARY",
-            "BACKUP",
-          ],
-        },
+        status: { in: ["SHORTLISTED", "PRIMARY", "BACKUP"] },
       },
 
       orderBy: [
@@ -139,8 +139,8 @@ export const buildAssignmentPool = async (
 
   if (candidates.length === 0) {
     if (requirement.assignmentMode === "BULK_WORKFORCE") {
-      const requiredPoolSize = requirement.requiredWorkerCount + requirement.backupPoolSize;
-      throw new Error(`The bulk assignment pool needs ${requiredPoolSize} eligible candidates (${requirement.requiredWorkerCount} workers plus ${requirement.backupPoolSize} backups), but none are in the recommendation pool. Generate matches and try again.`);
+      const requiredPoolSize = remainingPrimaryPositions + requirement.backupPoolSize;
+      throw new Error(`The bulk assignment pool needs ${requiredPoolSize} eligible candidates (${remainingPrimaryPositions} remaining workers plus ${requirement.backupPoolSize} backups), but none are in the recommendation pool. Generate matches and try again.`);
     }
     throw new Error(
       "Workers currently meet the matching criteria, but none has an unassigned candidate in the recommendation pool. Run matching again to refresh candidates."
@@ -148,7 +148,7 @@ export const buildAssignmentPool = async (
   }
 
   if (requirement.assignmentMode === "BULK_WORKFORCE") {
-    const requiredPoolSize = requirement.requiredWorkerCount + requirement.backupPoolSize;
+    const requiredPoolSize = remainingPrimaryPositions + requirement.backupPoolSize;
     if (candidates.length < requiredPoolSize) {
       throw new Error(`Insufficient candidates for this bulk requirement: ${candidates.length} of ${requiredPoolSize} requested workers and backups are available. Generate more matches or reduce the worker/backup counts before building the pool.`);
     }
@@ -177,13 +177,16 @@ export const buildAssignmentPool = async (
     }
 
     await prisma.$transaction(async (tx) => {
-      if (miniAdminScope) {
-        const locked = await tx.requirement.updateMany({
-          where: { AND: [{ id: requirementId, status: { notIn: ["CANCELLED", "COMPLETED", "FILLED"] } }, miniAdminScope.requirementScope] },
-          data: { updatedAt: new Date() },
-        });
-        if (locked.count !== 1) throw new Error("Requirement is no longer available in the assigned territory");
-      }
+      const locked = await tx.requirement.updateMany({
+        where: {
+          AND: [
+            { id: requirementId, status: { in: ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "IN_PROGRESS"] } },
+            ...(miniAdminScope ? [miniAdminScope.requirementScope] : []),
+          ],
+        },
+        data: { updatedAt: new Date() },
+      });
+      if (locked.count !== 1) throw new Error("Requirement is no longer available in the assigned territory");
 
       const relationScope = miniAdminScope ? {
         requirement: miniAdminScope.requirementScope,
@@ -196,7 +199,7 @@ export const buildAssignmentPool = async (
           status: { in: ["PRIMARY", "BACKUP"] },
           workerProfileId: { not: preferredWorkerProfileId },
         },
-        data: { status: "RECOMMENDED" },
+        data: { status: "SHORTLISTED" },
       });
 
       const preferredUpdated = await tx.requirementCandidate.updateMany({
@@ -205,10 +208,24 @@ export const buildAssignmentPool = async (
       });
       if (preferredUpdated.count !== 1) throw new Error("Preferred worker candidate is no longer available");
 
+      if (requirement.status !== "IN_PROGRESS") {
+        await tx.requirement.update({ where: { id: requirementId }, data: { status: "CUSTOMER_REVIEW" } });
+      }
+
       if (miniAdminScope) {
         await recordMiniAdminAction(tx, miniAdminScope.actorId, "REQUIREMENT_ASSIGNMENT_POOL_BUILT", "REQUIREMENT", requirementId, null, {
           before: { primaryCount: candidates.filter((candidate) => candidate.status === "PRIMARY").length, backupCount: candidates.filter((candidate) => candidate.status === "BACKUP").length },
           after: { primaryCount: 1, backupCount: 0, assignmentMode: requirement.assignmentMode },
+        });
+      } else if (userId) {
+        await recordRequirementActivity(tx, {
+          actorId: userId,
+          actorRole: isAdmin ? "ADMIN" : requirementActor?.role ?? "ADMIN",
+          action: "REQUIREMENT_ASSIGNMENT_POOL_BUILT",
+          requirementId,
+          previousStatus: requirement.status,
+          newStatus: requirement.status === "IN_PROGRESS" ? "IN_PROGRESS" : "CUSTOMER_REVIEW",
+          metadata: { primaryCount: 1, backupCount: 0, assignmentMode: requirement.assignmentMode },
         });
       }
     });
@@ -220,11 +237,9 @@ export const buildAssignmentPool = async (
     // requiredWorkerCount PRIMARY workers +
     // backupPoolSize BACKUP workers.
 
-    const primaryCount =
-      requirement.assignmentMode ===
-      "BULK_WORKFORCE"
-        ? requirement.requiredWorkerCount
-        : 1;
+    const primaryCount = requirement.assignmentMode === "BULK_WORKFORCE"
+      ? remainingPrimaryPositions
+      : Math.min(remainingPrimaryPositions, 1);
 
     const selectedCandidates =
       candidates.slice(
@@ -248,13 +263,16 @@ export const buildAssignmentPool = async (
     );
 
     await prisma.$transaction(async (tx) => {
-      if (miniAdminScope) {
-        const locked = await tx.requirement.updateMany({
-          where: { AND: [{ id: requirementId, status: { notIn: ["CANCELLED", "COMPLETED", "FILLED"] } }, miniAdminScope.requirementScope] },
-          data: { updatedAt: new Date() },
-        });
-        if (locked.count !== 1) throw new Error("Requirement is no longer available in the assigned territory");
-      }
+      const locked = await tx.requirement.updateMany({
+        where: {
+          AND: [
+            { id: requirementId, status: { in: ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "IN_PROGRESS"] } },
+            ...(miniAdminScope ? [miniAdminScope.requirementScope] : []),
+          ],
+        },
+        data: { updatedAt: new Date() },
+      });
+      if (locked.count !== 1) throw new Error("Requirement is no longer available in the assigned territory");
       const relationScope = miniAdminScope ? {
         requirement: miniAdminScope.requirementScope,
         ...(miniAdminScope.workerScope ? { workerProfile: miniAdminScope.workerScope } : {}),
@@ -276,9 +294,7 @@ export const buildAssignmentPool = async (
             notIn: Array.from(selectedIds),
           },
         },
-        data: {
-          status: "RECOMMENDED",
-        },
+        data: { status: "SHORTLISTED" },
       });
 
       if (primaryCandidates.length > 0) {
@@ -315,10 +331,24 @@ export const buildAssignmentPool = async (
         });
       }
 
+      if (requirement.status !== "IN_PROGRESS") {
+        await tx.requirement.update({ where: { id: requirementId }, data: { status: "CUSTOMER_REVIEW" } });
+      }
+
       if (miniAdminScope) {
         await recordMiniAdminAction(tx, miniAdminScope.actorId, "REQUIREMENT_ASSIGNMENT_POOL_BUILT", "REQUIREMENT", requirementId, null, {
           before: { primaryCount: candidates.filter((candidate) => candidate.status === "PRIMARY").length, backupCount: candidates.filter((candidate) => candidate.status === "BACKUP").length },
           after: { primaryCount: primaryCandidates.length, backupCount: backupCandidates.length, assignmentMode: requirement.assignmentMode },
+        });
+      } else if (userId) {
+        await recordRequirementActivity(tx, {
+          actorId: userId,
+          actorRole: isAdmin ? "ADMIN" : requirementActor?.role ?? "ADMIN",
+          action: "REQUIREMENT_ASSIGNMENT_POOL_BUILT",
+          requirementId,
+          previousStatus: requirement.status,
+          newStatus: requirement.status === "IN_PROGRESS" ? "IN_PROGRESS" : "CUSTOMER_REVIEW",
+          metadata: { primaryCount: primaryCandidates.length, backupCount: backupCandidates.length, assignmentMode: requirement.assignmentMode },
         });
       }
     });
@@ -377,6 +407,9 @@ export const assignRequirementWorker = async (
     throw new Error("Requirement scope, worker scope, and audit actor are required.");
   }
   const isReplacement = Boolean(replacementRequestId);
+  if (!isReplacement) {
+    throw new Error("Requirements are assigned after customer acceptance and worker confirmation");
+  }
   const requirement = miniAdminScope
     ? await prisma.requirement.findFirst({ where: { AND: [{ id: requirementId }, miniAdminScope.requirementScope] } })
     : await prisma.requirement.findUnique({ where: { id: requirementId } });

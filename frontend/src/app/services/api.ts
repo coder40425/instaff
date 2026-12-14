@@ -78,6 +78,14 @@ export const authService = {
     const response = await api.post('/auth/register', data);
     return response.data.data;
   },
+  validatePartnerWorkerInvitation: async (token: string): Promise<{ phone: string; email: string | null; partnerName: string }> => {
+    const response = await api.post('/auth/partner/worker-invitations/validate', { token });
+    return response.data.data;
+  },
+  acceptPartnerWorkerInvitation: async (data: { token: string; name: string; password: string }): Promise<AuthResponse> => {
+    const response = await api.post('/auth/partner/worker-invitations/accept', data);
+    return response.data.data;
+  },
 };
 
 export const miniAdminService = {
@@ -199,6 +207,18 @@ export const miniAdminService = {
   },
   buildAssignmentPool: async (requirementId: string) => {
     const response = await api.post(`/mini-admin/requirements/${requirementId}/assignment-pool`);
+    return response.data.data;
+  },
+  verifyRequirementCandidate: async (requirementId: string, candidateId: string) => {
+    const response = await api.patch(`/mini-admin/requirements/${requirementId}/candidates/${candidateId}/verify`);
+    return response.data.data;
+  },
+  designateRequirementCandidate: async (requirementId: string, candidateId: string, designation: 'PRIMARY' | 'BACKUP') => {
+    const response = await api.patch(`/mini-admin/requirements/${requirementId}/candidates/${candidateId}/designation`, { designation });
+    return response.data.data;
+  },
+  updateRequirementCandidateDuty: async (requirementId: string, candidateId: string, status: 'JOINED' | 'ACTIVE_DUTY' | 'COMPLETED', details?: { reason?: string; nextFollowUpAt?: string }) => {
+    const response = await api.patch(`/mini-admin/requirements/${requirementId}/candidates/${candidateId}/duty`, { status, ...details });
     return response.data.data;
   },
   offerRequirementWorker: async (requirementId: string, workerProfileId: string, replacementRequestId?: string) => {
@@ -426,6 +446,21 @@ export const workerService = {
     const response = await api.post(
       `/worker/requirements/offers/${candidateId}/reject`
     );
+    return response.data.data;
+  },
+
+  expressRequirementInterest: async (candidateId: string): Promise<WorkerRequirementOfferActionResult> => {
+    const response = await api.post(`/worker/requirements/offers/${candidateId}/interest`);
+    return response.data.data;
+  },
+
+  confirmRequirementAvailability: async (candidateId: string): Promise<WorkerRequirementOfferActionResult> => {
+    const response = await api.post(`/worker/requirements/offers/${candidateId}/availability-confirmation`);
+    return response.data.data;
+  },
+
+  finalConfirmRequirement: async (candidateId: string): Promise<WorkerRequirementOfferActionResult> => {
+    const response = await api.post(`/worker/requirements/offers/${candidateId}/final-confirm`);
     return response.data.data;
   },
 };
@@ -748,6 +783,11 @@ export const requirementService = {
 
     return response.data.data;
   },
+
+  acceptCandidate: async (requirementId: string, candidateId: string): Promise<RequirementCandidate> => {
+    const response = await api.post(`/requirements/${requirementId}/candidates/${candidateId}/accept`);
+    return response.data.data;
+  },
 };
 
 export const matchingService = {
@@ -894,6 +934,26 @@ export const crmService = {
     );
 
     return response.data.data ?? [];
+  },
+
+  verifyCandidate: async (requirementId: string, candidateId: string): Promise<RequirementCandidate> => {
+    const response = await api.patch(`/admin/crm/requirements/${requirementId}/candidates/${candidateId}/verify`);
+    return response.data.data;
+  },
+
+  designateCandidate: async (requirementId: string, candidateId: string, designation: 'PRIMARY' | 'BACKUP'): Promise<RequirementCandidate> => {
+    const response = await api.patch(`/admin/crm/requirements/${requirementId}/candidates/${candidateId}/designation`, { designation });
+    return response.data.data;
+  },
+
+  updateCandidateDuty: async (
+    requirementId: string,
+    candidateId: string,
+    status: 'JOINED' | 'ACTIVE_DUTY' | 'COMPLETED',
+    details?: { reason?: string; nextFollowUpAt?: string },
+  ): Promise<RequirementCandidate> => {
+    const response = await api.patch(`/admin/crm/requirements/${requirementId}/candidates/${candidateId}/duty`, { status, ...details });
+    return response.data.data;
   },
 
   // Send the existing CRM assignment offer using workerProfileId

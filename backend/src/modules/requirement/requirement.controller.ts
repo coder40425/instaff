@@ -9,6 +9,7 @@ import {
   cancelRequirement,
   updateRequirement,
 } from "./requirement.service";
+import { acceptRequirementCandidate } from "./lifecycle.service";
 import {
   createRequirementSchema,
   updateRequirementSchema,
@@ -161,5 +162,19 @@ export const updateRequirementHandler = async (
       success: false,
       message: error.message,
     });
+  }
+};
+
+export const acceptRequirementCandidateHandler = async (req: AuthRequest, res: Response) => {
+  try {
+    const candidate = await acceptRequirementCandidate(
+      req.user!.userId,
+      String(req.params.id),
+      String(req.params.candidateId),
+    );
+    return res.json({ success: true, data: candidate });
+  } catch (error: any) {
+    const status = error.message === "Unauthorized" ? 403 : error.message === "Requirement not found" ? 404 : 400;
+    return res.status(status).json({ success: false, message: error.message });
   }
 };

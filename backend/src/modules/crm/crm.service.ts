@@ -171,6 +171,12 @@ const crmCandidateSelect = {
   offeredAt: true,
   acceptedAt: true,
   assignedAt: true,
+  availabilityConfirmedAt: true,
+  customerAcceptedAt: true,
+  finalConfirmedAt: true,
+  joinedAt: true,
+  startedAt: true,
+  completedAt: true,
 
   createdAt: true,
   updatedAt: true,
@@ -317,17 +323,12 @@ const buildPipeline = (
 
   for (const candidate of candidates) {
     if (
-      candidate.status === RequirementCandidateStatus.ASSIGNED &&
-      requirementStatus &&
-      requirementStatus !== RequirementStatus.OPEN &&
-      requirementStatus !== RequirementStatus.MATCHING &&
-      requirementStatus !== RequirementStatus.FILLED
-    ) {
-      continue;
-    }
-
-    if (
-      candidate.status === RequirementCandidateStatus.ASSIGNED &&
+      new Set<RequirementCandidateStatus>([
+        RequirementCandidateStatus.ASSIGNED,
+        RequirementCandidateStatus.JOINED,
+        RequirementCandidateStatus.ACTIVE_DUTY,
+        RequirementCandidateStatus.COMPLETED,
+      ]).has(candidate.status) &&
       candidate.replacementRequestsCurrent?.some(
         (request) => request.status === "RESOLVED"
       )
@@ -337,6 +338,8 @@ const buildPipeline = (
 
     switch (candidate.status) {
       case RequirementCandidateStatus.RECOMMENDED:
+      case RequirementCandidateStatus.INTERESTED:
+      case RequirementCandidateStatus.AVAILABILITY_CONFIRMED:
         pipeline.recommended++;
         break;
 
@@ -353,10 +356,15 @@ const buildPipeline = (
         break;
 
       case RequirementCandidateStatus.OFFERED:
+      case RequirementCandidateStatus.CUSTOMER_ACCEPTED:
         pipeline.offered++;
         break;
 
+      case RequirementCandidateStatus.FINAL_CONFIRMED:
       case RequirementCandidateStatus.ASSIGNED:
+      case RequirementCandidateStatus.JOINED:
+      case RequirementCandidateStatus.ACTIVE_DUTY:
+      case RequirementCandidateStatus.COMPLETED:
         pipeline.assigned++;
         break;
 
@@ -382,6 +390,7 @@ export const getCrmOverview = async () => {
     openRequirements,
     matchingRequirements,
     filledRequirements,
+    inProgressRequirements,
 
     recommendedCandidates,
     shortlistedCandidates,
@@ -404,7 +413,7 @@ export const getCrmOverview = async () => {
 
     prisma.requirement.count({
       where: {
-        status: RequirementStatus.MATCHING,
+        status: { in: [RequirementStatus.MATCHING, RequirementStatus.CUSTOMER_REVIEW] },
       },
     }),
 
@@ -414,10 +423,13 @@ export const getCrmOverview = async () => {
       },
     }),
 
+    prisma.requirement.count({
+      where: { status: RequirementStatus.IN_PROGRESS },
+    }),
+
     prisma.requirementCandidate.count({
       where: {
-        status:
-          RequirementCandidateStatus.RECOMMENDED,
+        status: { in: [RequirementCandidateStatus.RECOMMENDED, RequirementCandidateStatus.INTERESTED, RequirementCandidateStatus.AVAILABILITY_CONFIRMED] },
       },
     }),
 
@@ -444,21 +456,19 @@ export const getCrmOverview = async () => {
 
     prisma.requirementCandidate.count({
       where: {
-        status:
-          RequirementCandidateStatus.OFFERED,
+        status: { in: [RequirementCandidateStatus.OFFERED, RequirementCandidateStatus.CUSTOMER_ACCEPTED] },
         requirement: {
-          status: { in: [RequirementStatus.OPEN, RequirementStatus.MATCHING, RequirementStatus.FILLED] },
+          status: { in: [RequirementStatus.OPEN, RequirementStatus.MATCHING, RequirementStatus.CUSTOMER_REVIEW, RequirementStatus.FILLED, RequirementStatus.IN_PROGRESS] },
         },
       },
     }),
 
     prisma.requirementCandidate.count({
       where: {
-        status:
-          RequirementCandidateStatus.ASSIGNED,
+        status: { in: [RequirementCandidateStatus.FINAL_CONFIRMED, RequirementCandidateStatus.ASSIGNED, RequirementCandidateStatus.JOINED, RequirementCandidateStatus.ACTIVE_DUTY, RequirementCandidateStatus.COMPLETED] },
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
         requirement: {
-          status: { in: [RequirementStatus.OPEN, RequirementStatus.MATCHING, RequirementStatus.FILLED] },
+          status: { in: [RequirementStatus.OPEN, RequirementStatus.MATCHING, RequirementStatus.CUSTOMER_REVIEW, RequirementStatus.FILLED, RequirementStatus.IN_PROGRESS] },
         },
       },
     }),
@@ -488,6 +498,9 @@ export const getCrmOverview = async () => {
           in: [
             RequirementStatus.OPEN,
             RequirementStatus.MATCHING,
+            RequirementStatus.CUSTOMER_REVIEW,
+            RequirementStatus.FILLED,
+            RequirementStatus.IN_PROGRESS,
           ],
         },
       },
@@ -499,8 +512,7 @@ export const getCrmOverview = async () => {
 
         candidates: {
           where: {
-            status:
-              RequirementCandidateStatus.ASSIGNED,
+            status: { in: [RequirementCandidateStatus.FINAL_CONFIRMED, RequirementCandidateStatus.ASSIGNED, RequirementCandidateStatus.JOINED, RequirementCandidateStatus.ACTIVE_DUTY, RequirementCandidateStatus.COMPLETED] },
             replacementRequestsCurrent: { none: { status: "RESOLVED" } },
           },
 
@@ -540,8 +552,7 @@ export const getCrmOverview = async () => {
     }
 
     if (
-      requirement.status ===
-        RequirementStatus.MATCHING &&
+      ([RequirementStatus.MATCHING, RequirementStatus.CUSTOMER_REVIEW, RequirementStatus.IN_PROGRESS] as RequirementStatus[]).includes(requirement.status) &&
       assigned < required
     ) {
       requirementsNeedingAssignment++;
@@ -553,10 +564,13 @@ export const getCrmOverview = async () => {
       open: openRequirements,
       matching: matchingRequirements,
       filled: filledRequirements,
+      inProgress: inProgressRequirements,
 
       active:
         openRequirements +
-        matchingRequirements,
+        matchingRequirements +
+        filledRequirements +
+        inProgressRequirements,
 
       workersRequired,
       workersAssigned,
@@ -674,11 +688,10 @@ export const getRecentCrmAssignments =
 
     return prisma.requirementCandidate.findMany({
       where: {
-        status:
-          RequirementCandidateStatus.ASSIGNED,
+        status: { in: [RequirementCandidateStatus.ASSIGNED, RequirementCandidateStatus.JOINED, RequirementCandidateStatus.ACTIVE_DUTY] },
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
         requirement: {
-          status: { in: ["OPEN", "MATCHING", "FILLED"] },
+          status: { in: ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "FILLED", "IN_PROGRESS"] },
         },
       },
 
@@ -859,9 +872,27 @@ export const getCrmRequirementById =
     }
 
     const pipeline = buildPipeline(requirement.candidates, requirement.status);
+    const activity = await prisma.activityLog.findMany({
+      where: { entityType: "REQUIREMENT", entityId: requirementId },
+      select: {
+        id: true,
+        actorId: true,
+        actorRole: true,
+        action: true,
+        reason: true,
+        metadata: true,
+        previousStatus: true,
+        newStatus: true,
+        nextFollowUpAt: true,
+        createdAt: true,
+        actor: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
 
     return {
       ...requirement,
+      activity,
 
       candidatePipeline: pipeline,
 
@@ -982,11 +1013,12 @@ export const getPendingWorkerCount =
 
 export const generateCrmMatches =
   async (
-    requirementId: string
+    requirementId: string,
+    actorId: string,
   ) => {
     return generateRequirementMatches(
       requirementId,
-      "",
+      actorId,
       true
     );
   };
@@ -997,11 +1029,12 @@ export const generateCrmMatches =
 
 export const buildCrmAssignmentPool =
   async (
-    requirementId: string
+    requirementId: string,
+    actorId: string,
   ) => {
     return buildAssignmentPool(
       requirementId,
-      "",
+      actorId,
       true
     );
   };
@@ -1013,12 +1046,13 @@ export const buildCrmAssignmentPool =
 export const assignCrmRequirementWorker =
   async (
     requirementId: string,
-    workerProfileId: string
+    workerProfileId: string,
+    actorId: string,
   ) => {
     return assignRequirementWorker(
       requirementId,
       workerProfileId,
-      "",
+      actorId,
       true
     );
   };

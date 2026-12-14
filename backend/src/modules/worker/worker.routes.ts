@@ -20,6 +20,8 @@ getWorkerRequirementOffersHandler,
 acceptWorkerRequirementOfferHandler,
 rejectWorkerRequirementOfferHandler,
 getWorkerPartnerAssociationHandler,
+updateWorkerRequirementProgressHandler,
+confirmWorkerRequirementCandidateHandler,
 } from "./worker.controller";
 
 const router = express.Router();
@@ -75,8 +77,23 @@ router.post(
 );
 
 router.post(
+  "/requirements/offers/:candidateId/final-confirm",
+  confirmWorkerRequirementCandidateHandler
+);
+
+router.post(
   "/requirements/offers/:candidateId/reject",
   rejectWorkerRequirementOfferHandler
 );
+
+router.post("/requirements/offers/:candidateId/interest", (req, _res, next) => {
+  req.params.action = "INTERESTED";
+  next();
+}, updateWorkerRequirementProgressHandler);
+
+router.post("/requirements/offers/:candidateId/availability-confirmation", (req, _res, next) => {
+  req.params.action = "AVAILABILITY_CONFIRMED";
+  next();
+}, updateWorkerRequirementProgressHandler);
 
 export default router;

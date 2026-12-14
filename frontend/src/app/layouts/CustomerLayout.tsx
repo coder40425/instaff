@@ -2,12 +2,14 @@ import { Link, useNavigate, useLocation } from 'react-router';
 import { useAuth } from '../hooks/useAuth';
 import { Button } from '../components/ui/button';
 import { ThemeToggle } from '../components/ThemeToggle';
-import { Home, Calendar, User, MessageSquare, MapPin, CreditCard, LogOut, Menu, X, ChevronRight, Search } from 'lucide-react';
+import { Home, Calendar, User, MessageSquare, MapPin, CreditCard, LogOut, Menu, X, ChevronRight, Search, ClipboardList, Plus } from 'lucide-react';
 import { useState } from 'react';
 
 const navItems = [
   { path: '/customer', icon: Home, label: 'Dashboard' },
   { path: '/customer/home', icon: Search, label: 'Find Workers' },
+  { path: '/customer/requirements/new', icon: Plus, label: 'Create Requirement' },
+  { path: '/customer/requirements', icon: ClipboardList, label: 'My Requirements' },
   { path: '/customer/bookings', icon: Calendar, label: 'My Bookings' },
   { path: '/customer/tracking', icon: MapPin, label: 'Tracking' },
   { path: '/customer/payments', icon: CreditCard, label: 'Payments' },

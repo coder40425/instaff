@@ -25,6 +25,10 @@ import {
 
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../../../components/ui/dialog';
+import { Input } from '../../../components/ui/input';
+import { Label } from '../../../components/ui/label';
+import { Textarea } from '../../../components/ui/textarea';
 
 import { crmService, matchingService } from '../../../services/api';
 
@@ -53,7 +57,9 @@ const REQUIREMENT_STATUS_LABELS: Record<
   DRAFT: 'Draft',
   OPEN: 'Open',
   MATCHING: 'Matching',
+  CUSTOMER_REVIEW: 'Customer Review',
   FILLED: 'Filled',
+  IN_PROGRESS: 'In Progress',
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
   EXPIRED: 'Expired',
@@ -72,8 +78,14 @@ const REQUIREMENT_STATUS_STYLES: Record<
   MATCHING:
     'bg-amber-100 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300',
 
+  CUSTOMER_REVIEW:
+    'bg-purple-100 dark:bg-purple-900/20 text-purple-700 dark:text-purple-300',
+
   FILLED:
     'bg-green-100 dark:bg-green-900/20 text-green-700 dark:text-green-300',
+
+  IN_PROGRESS:
+    'bg-teal-100 dark:bg-teal-900/20 text-teal-700 dark:text-teal-300',
 
   COMPLETED:
     'bg-black dark:bg-white text-white dark:text-black',
@@ -105,11 +117,18 @@ const CANDIDATE_STATUS_LABELS: Record<
   string
 > = {
   RECOMMENDED: 'Recommended',
+  INTERESTED: 'Interested',
+  AVAILABILITY_CONFIRMED: 'Availability Confirmed',
   SHORTLISTED: 'Shortlisted',
   PRIMARY: 'Primary',
   BACKUP: 'Backup',
+  CUSTOMER_ACCEPTED: 'Customer Accepted',
   OFFERED: 'Offered',
+  FINAL_CONFIRMED: 'Final Confirmed',
   ASSIGNED: 'Assigned',
+  JOINED: 'Joined',
+  ACTIVE_DUTY: 'Active Duty',
+  COMPLETED: 'Completed',
   REJECTED: 'Rejected',
   EXPIRED: 'Expired',
 };
@@ -121,6 +140,12 @@ const CANDIDATE_STATUS_STYLES: Record<
   RECOMMENDED:
     'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400',
 
+  INTERESTED:
+    'bg-cyan-100 dark:bg-cyan-900/20 text-cyan-700 dark:text-cyan-300',
+
+  AVAILABILITY_CONFIRMED:
+    'bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300',
+
   SHORTLISTED:
     'bg-blue-100 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300',
 
@@ -130,11 +155,26 @@ const CANDIDATE_STATUS_STYLES: Record<
   BACKUP:
     'bg-purple-100 dark:bg-purple-900/20 text-purple-700 dark:text-purple-300',
 
+  CUSTOMER_ACCEPTED:
+    'bg-indigo-100 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300',
+
   OFFERED:
     'bg-blue-100 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300',
 
   ASSIGNED:
     'bg-green-100 dark:bg-green-900/20 text-green-700 dark:text-green-300',
+
+  FINAL_CONFIRMED:
+    'bg-lime-100 dark:bg-lime-900/20 text-lime-700 dark:text-lime-300',
+
+  JOINED:
+    'bg-emerald-100 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300',
+
+  ACTIVE_DUTY:
+    'bg-teal-100 dark:bg-teal-900/20 text-teal-700 dark:text-teal-300',
+
+  COMPLETED:
+    'bg-black dark:bg-white text-white dark:text-black',
 
   REJECTED:
     'bg-red-100 dark:bg-red-900/20 text-red-700 dark:text-red-300',
@@ -144,8 +184,6 @@ const CANDIDATE_STATUS_STYLES: Record<
 };
 
 const ASSIGNABLE_STATUSES: RequirementCandidateStatus[] = [
-  'RECOMMENDED',
-  'SHORTLISTED',
   'PRIMARY',
   'BACKUP',
 ];
@@ -284,6 +322,9 @@ export default function CrmRequirementDetails() {
     >('');
   const [replacementWorkerByRequest, setReplacementWorkerByRequest] =
     useState<Record<string, string>>({});
+  const [dutyTransition, setDutyTransition] = useState<{ candidateId: string; status: 'JOINED' | 'ACTIVE_DUTY' | 'COMPLETED'; workerName: string; label: string } | null>(null);
+  const [dutyReason, setDutyReason] = useState('');
+  const [dutyFollowUp, setDutyFollowUp] = useState('');
 
   /*
    * Requirement detail
@@ -413,47 +454,38 @@ export default function CrmRequirementDetails() {
       },
     });
 
-  /*
-   * Assign worker
-   */
-  const assignMutation =
-    useMutation({
-      mutationFn: (
-        workerProfileId: string
-      ) =>
-        crmService.sendAssignmentOffer(
-          id!,
-          workerProfileId
-        ),
+  const verifyCandidateMutation = useMutation({
+    mutationFn: (candidateId: string) => crmService.verifyCandidate(id!, candidateId),
+    onSuccess: () => {
+      refreshAll();
+      toast.success('Candidate verified and shortlisted.');
+    },
+    onError: (err: any) => toast.error(getErrorMessage(err)),
+  });
 
-      onSuccess: (candidate) => {
-        refreshAll();
+  const designationMutation = useMutation({
+    mutationFn: ({ candidateId, designation }: { candidateId: string; designation: 'PRIMARY' | 'BACKUP' }) =>
+      crmService.designateCandidate(id!, candidateId, designation),
+    onSuccess: (_result, variables) => {
+      refreshAll();
+      toast.success(`Candidate selected as ${variables.designation.toLowerCase()}.`);
+    },
+    onError: (err: any) => toast.error(getErrorMessage(err)),
+  });
 
-        queryClient.invalidateQueries({
-          queryKey: [
-            'crm-requirements',
-          ],
-        });
-
-        queryClient.invalidateQueries({
-          queryKey: [
-            'crm-overview',
-          ],
-        });
-
-        toast.success(
-          candidate.status === 'OFFERED'
-            ? 'Assignment offer sent. Waiting for worker acceptance.'
-            : `Candidate status updated: ${candidate.status}`
-        );
-      },
-
-      onError: (err: any) => {
-        toast.error(
-          getErrorMessage(err)
-        );
-      },
-    });
+  const dutyMutation = useMutation({
+    mutationFn: ({ candidateId, status, reason, nextFollowUpAt }: { candidateId: string; status: 'JOINED' | 'ACTIVE_DUTY' | 'COMPLETED'; reason?: string; nextFollowUpAt?: string }) =>
+      crmService.updateCandidateDuty(id!, candidateId, status, { reason, nextFollowUpAt }),
+    onSuccess: (_result, variables) => {
+      refreshAll();
+      queryClient.invalidateQueries({ queryKey: ['crm-overview'] });
+      toast.success(`Candidate marked ${variables.status.replace(/_/g, ' ').toLowerCase()}.`);
+      setDutyTransition(null);
+      setDutyReason('');
+      setDutyFollowUp('');
+    },
+    onError: (err: any) => toast.error(getErrorMessage(err)),
+  });
 
   const requestReplacementMutation = useMutation({
     mutationFn: ({ candidateId, reason }: { candidateId: string; reason: string }) =>
@@ -498,9 +530,9 @@ export default function CrmRequirementDetails() {
   );
   const activeAssignedCandidates = candidates.filter(
     (candidate) =>
-      candidate.status === 'ASSIGNED' &&
+      ['ASSIGNED', 'JOINED', 'ACTIVE_DUTY'].includes(candidate.status) &&
       !replacedCandidateIds.has(candidate.id) &&
-      requirement && ['OPEN', 'MATCHING', 'FILLED'].includes(requirement.status)
+      requirement && ['CUSTOMER_REVIEW', 'FILLED', 'IN_PROGRESS'].includes(requirement.status)
   );
 
   const preferredWorker = candidates.find(
@@ -535,7 +567,10 @@ export default function CrmRequirementDetails() {
     requirement?.status ===
       'OPEN' ||
     requirement?.status ===
-      'MATCHING';
+      'MATCHING' ||
+    requirement?.status === 'IN_PROGRESS';
+
+  const canPreparePool = ['OPEN', 'MATCHING', 'CUSTOMER_REVIEW', 'IN_PROGRESS'].includes(requirement?.status ?? '');
 
   const slotsFilled =
     fulfillment
@@ -545,19 +580,14 @@ export default function CrmRequirementDetails() {
   const actionsRunning =
     generateMatchesMutation.isPending ||
     buildPoolMutation.isPending ||
-    assignMutation.isPending ||
+    verifyCandidateMutation.isPending ||
+    designationMutation.isPending ||
+    dutyMutation.isPending ||
     requestReplacementMutation.isPending ||
     offerReplacementMutation.isPending ||
     cancelReplacementMutation.isPending;
 
-  const canAssignCandidate = (
-    status: RequirementCandidateStatus
-  ) =>
-    requirementOpen &&
-    !slotsFilled &&
-    ASSIGNABLE_STATUSES.includes(
-      status
-    );
+  const canVerifyCandidate = (status: RequirementCandidateStatus) => status === 'AVAILABILITY_CONFIRMED';
 
   const errorMessage =
     getErrorMessage(error);
@@ -734,9 +764,7 @@ export default function CrmRequirementDetails() {
                     'Requirement'}
                 </h1>
 
-                {requirement.businessModel === 'BULK_MANPOWER' && (
-                  <Badge variant="outline">Bulk Manpower</Badge>
-                )}
+                <Badge variant="outline">{requirement.businessModel === 'BULK_MANPOWER' ? 'Bulk Manpower' : requirement.businessModel === 'LIVE_IN_24_HOURS' ? 'Live-in 24 Hours' : requirement.businessModel === 'GIG_WORK' ? 'Gig Work' : 'Regular Employment'}</Badge>
 
                 <RequirementStatusBadge
                   status={
@@ -766,54 +794,15 @@ export default function CrmRequirementDetails() {
 
             <div className="flex flex-wrap gap-2">
 
-              {requirementOpen && (
-                <>
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      generateMatchesMutation.mutate()
-                    }
-                    disabled={
-                      actionsRunning
-                    }
-                  >
-                    <Sparkles
-                      className={`mr-2 h-4 w-4 ${
-                        generateMatchesMutation.isPending
-                          ? 'animate-spin'
-                          : ''
-                      }`}
-                    />
+              {requirementOpen && <Button size="sm" onClick={() => generateMatchesMutation.mutate()} disabled={actionsRunning}>
+                <Sparkles className={`mr-2 h-4 w-4 ${generateMatchesMutation.isPending ? 'animate-spin' : ''}`} />
+                {generateMatchesMutation.isPending ? 'Generating…' : 'Generate Matches'}
+              </Button>}
 
-                    {generateMatchesMutation.isPending
-                      ? 'Generating…'
-                      : 'Generate Matches'}
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      buildPoolMutation.mutate()
-                    }
-                    disabled={
-                      actionsRunning
-                    }
-                  >
-                    <UserCheck
-                      className={`mr-2 h-4 w-4 ${
-                        buildPoolMutation.isPending
-                          ? 'animate-spin'
-                          : ''
-                      }`}
-                    />
-
-                    {buildPoolMutation.isPending
-                      ? 'Building…'
-                      : 'Build Assignment Pool'}
-                  </Button>
-                </>
-              )}
+              {canPreparePool && <Button variant="outline" size="sm" onClick={() => buildPoolMutation.mutate()} disabled={actionsRunning}>
+                <UserCheck className={`mr-2 h-4 w-4 ${buildPoolMutation.isPending ? 'animate-spin' : ''}`} />
+                {buildPoolMutation.isPending ? 'Building…' : 'Build Assignment Pool'}
+              </Button>}
 
               <Button
                 variant="ghost"
@@ -1155,8 +1144,8 @@ export default function CrmRequirementDetails() {
                       .map((reason) => reason.trim())
                       .filter(Boolean) ?? [];
 
-                    const assignable =
-                      canAssignCandidate(
+                    const verifiable =
+                      canVerifyCandidate(
                         candidate.status
                       );
 
@@ -1322,33 +1311,36 @@ export default function CrmRequirementDetails() {
 
                           </div>
 
-                          {assignable && (
+                          {verifiable && (
                             <Button
                               size="sm"
                               onClick={() =>
-                                assignMutation.mutate(
-                                  candidate.workerProfileId
-                                )
+                                verifyCandidateMutation.mutate(candidate.id)
                               }
                               disabled={
                                 actionsRunning ||
-                                assignMutation.isPending
+                                verifyCandidateMutation.isPending
                               }
                             >
-                              {assignMutation.isPending &&
-                              assignMutation.variables ===
-                                candidate.workerProfileId ? (
+                              {verifyCandidateMutation.isPending ? (
                                 <>
                                   <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                                  Sending offer…
+                                  Verifying…
                                 </>
                               ) : (
                                 <>
-                                  <UserCheck className="mr-2 h-4 w-4" />
-                                  Send Assignment Offer
+                                  <ShieldCheck className="mr-2 h-4 w-4" />
+                                  Verify & shortlist
                                 </>
                               )}
                             </Button>
+                          )}
+
+                          {['SHORTLISTED', 'PRIMARY', 'BACKUP'].includes(candidate.status) && canPreparePool && (
+                            <div className="flex flex-wrap gap-2">
+                              {candidate.status !== 'PRIMARY' && <Button size="sm" variant="outline" disabled={actionsRunning} onClick={() => designationMutation.mutate({ candidateId: candidate.id, designation: 'PRIMARY' })}>Select Primary</Button>}
+                              {requirement?.assignmentMode !== 'PREFERRED_SINGLE' && candidate.status !== 'BACKUP' && <Button size="sm" variant="outline" disabled={actionsRunning} onClick={() => designationMutation.mutate({ candidateId: candidate.id, designation: 'BACKUP' })}>Select Backup</Button>}
+                            </div>
                           )}
 
                         </div>
@@ -1373,6 +1365,8 @@ export default function CrmRequirementDetails() {
           <CardContent className="space-y-4">
             {activeAssignedCandidates.map((candidate) => {
               const workerName = candidate.workerProfile?.user?.name ?? 'Worker';
+              const nextDutyStatus = candidate.status === 'ASSIGNED' ? 'JOINED' : candidate.status === 'JOINED' ? 'ACTIVE_DUTY' : 'COMPLETED';
+              const nextDutyLabel = nextDutyStatus === 'JOINED' ? 'Mark joined' : nextDutyStatus === 'ACTIVE_DUTY' ? 'Start duty' : 'Mark completed';
               const hasActiveRequest = replacementRequests.some(
                 (request) =>
                   request.currentAssignmentCandidateId === candidate.id &&
@@ -1384,7 +1378,9 @@ export default function CrmRequirementDetails() {
                     <p className="font-medium">{workerName}</p>
                     <p className="text-xs text-neutral-500">Confirmed assignment</p>
                   </div>
-                  {!hasActiveRequest && ['OPEN', 'MATCHING', 'FILLED'].includes(requirement?.status ?? '') && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" disabled={actionsRunning} onClick={() => { setDutyTransition({ candidateId: candidate.id, status: nextDutyStatus, workerName, label: nextDutyLabel }); setDutyReason(''); setDutyFollowUp(''); }}>{nextDutyLabel}</Button>
+                    {!hasActiveRequest && ['CUSTOMER_REVIEW', 'FILLED', 'IN_PROGRESS'].includes(requirement?.status ?? '') && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -1396,7 +1392,8 @@ export default function CrmRequirementDetails() {
                     >
                       Request replacement
                     </Button>
-                  )}
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -1495,6 +1492,43 @@ export default function CrmRequirementDetails() {
 
           </Card>
         )}
+
+        {!!requirement.activity?.length && (
+          <Card>
+            <CardHeader><CardTitle>Activity history</CardTitle></CardHeader>
+            <CardContent className="space-y-4">
+              {requirement.activity.map((event) => (
+                <div key={event.id} className="border-l-2 border-neutral-200 pl-4 dark:border-neutral-700">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-medium">{event.action.replace(/_/g, ' ')}</p>
+                    <time className="text-xs text-neutral-500">{formatDateTime(event.createdAt)}</time>
+                  </div>
+                  <p className="mt-0.5 text-xs text-neutral-500">{event.actor?.name ?? event.actorRole} · {event.previousStatus ?? '—'} → {event.newStatus ?? '—'}</p>
+                  {event.reason && <p className="mt-1 text-sm text-neutral-700 dark:text-neutral-300">{event.reason}</p>}
+                  {event.nextFollowUpAt && <p className="mt-1 text-xs text-neutral-500">Next follow-up: {formatDateTime(event.nextFollowUpAt)}</p>}
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
+
+        <Dialog open={Boolean(dutyTransition)} onOpenChange={(open) => { if (!open && !dutyMutation.isPending) setDutyTransition(null); }}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>{dutyTransition?.label} · {dutyTransition?.workerName}</DialogTitle></DialogHeader>
+            <div className="space-y-4">
+              <div className="space-y-2"><Label htmlFor="crm-duty-note">Internal remarks</Label><Textarea id="crm-duty-note" value={dutyReason} onChange={(event) => setDutyReason(event.target.value)} maxLength={1000} placeholder="Add context for the lifecycle history (optional)" /></div>
+              <div className="space-y-2"><Label htmlFor="crm-duty-follow-up">Next follow-up date and time</Label><Input id="crm-duty-follow-up" type="datetime-local" value={dutyFollowUp} onChange={(event) => setDutyFollowUp(event.target.value)} /></div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" disabled={dutyMutation.isPending} onClick={() => setDutyTransition(null)}>Cancel</Button>
+              <Button disabled={!dutyTransition || dutyMutation.isPending} onClick={() => {
+                if (!dutyTransition) return;
+                const nextFollowUpAt = dutyFollowUp ? new Date(dutyFollowUp).toISOString() : undefined;
+                dutyMutation.mutate({ candidateId: dutyTransition.candidateId, status: dutyTransition.status, reason: dutyReason.trim() || undefined, nextFollowUpAt });
+              }}>{dutyMutation.isPending ? 'Saving…' : 'Save transition'}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
       </div>
     </AdminLayout>

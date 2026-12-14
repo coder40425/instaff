@@ -18,6 +18,7 @@ const businessModelEnum = z.enum([
   "REGULAR_EMPLOYMENT",
   "GIG_WORK",
   "BULK_MANPOWER",
+  "LIVE_IN_24_HOURS",
 ]);
 
 const workModeEnum = z.enum([
@@ -119,6 +120,15 @@ const requirementFieldsSchema = z.object({
 const BULK_EMPLOYMENT_TYPES = new Set(["PERMANENT", "CONTRACT", "TEMPORARY"]);
 
 export const createRequirementSchema = requirementFieldsSchema.superRefine((requirement, ctx) => {
+  if (requirement.businessModel === "GIG_WORK" || requirement.businessModel === "LIVE_IN_24_HOURS") {
+    if (requirement.requiredWorkerCount !== 1) {
+      ctx.addIssue({ code: "custom", path: ["requiredWorkerCount"], message: `${requirement.businessModel === "GIG_WORK" ? "Gig Work" : "Live-in 24 Hours"} requirements request one worker` });
+    }
+    if (requirement.assignmentMode === "BULK_WORKFORCE") {
+      ctx.addIssue({ code: "custom", path: ["assignmentMode"], message: "This requirement model cannot use bulk assignment" });
+    }
+  }
+
   if (requirement.businessModel !== "BULK_MANPOWER") return;
 
   if (requirement.requiredWorkerCount <= 1) {

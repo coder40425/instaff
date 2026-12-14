@@ -14,10 +14,17 @@ import type { LucideIcon } from 'lucide-react';
 
 const QUERY_KEY = ['worker-requirement-offers'];
 
-const canRespond = (offer: WorkerRequirementOffer) =>
-  offer.status === 'OFFERED' &&
-  (['OPEN', 'MATCHING'].includes(offer.requirement.status) ||
-    (Boolean(offer.replacementRequest) && offer.requirement.status === 'FILLED'));
+const canRespond = (offer: WorkerRequirementOffer) => {
+  const status = offer.requirement.status;
+  if (offer.status === 'CUSTOMER_ACCEPTED') {
+    return ['OPEN', 'MATCHING', 'CUSTOMER_REVIEW', 'FILLED', 'IN_PROGRESS'].includes(status);
+  }
+  if (offer.status === 'OFFERED') {
+    return Boolean(offer.replacementRequest) && ['OPEN', 'MATCHING', 'CUSTOMER_REVIEW', 'FILLED', 'IN_PROGRESS'].includes(status);
+  }
+  return ['RECOMMENDED', 'INTERESTED', 'AVAILABILITY_CONFIRMED', 'SHORTLISTED', 'PRIMARY', 'BACKUP'].includes(offer.status) &&
+    ['OPEN', 'MATCHING', 'CUSTOMER_REVIEW', 'IN_PROGRESS'].includes(status);
+};
 
 const displayStatus = (offer: WorkerRequirementOffer) => {
   if (offer.isReplaced) return 'REPLACED';
@@ -31,7 +38,7 @@ const displayStatus = (offer: WorkerRequirementOffer) => {
 };
 
 const badgeVariant = (status: string): 'default' | 'secondary' | 'destructive' | 'outline' => {
-  if (status === 'ASSIGNED' || status === 'COMPLETED') return 'default';
+  if (['ASSIGNED', 'JOINED', 'ACTIVE_DUTY', 'COMPLETED'].includes(status)) return 'default';
   if (status === 'REJECTED' || status === 'EXPIRED' || status === 'CANCELLED') return 'destructive';
   if (status === 'OFFERED') return 'outline';
   return 'secondary';
@@ -106,10 +113,12 @@ function RequirementCard({
             </p>
             <Badge variant="outline" className="mt-1">
               {requirement.businessModel === 'REGULAR_EMPLOYMENT'
-                ? 'Regular Employment – Staff Hiring'
+                ? 'Regular Employment'
                 : requirement.businessModel === 'BULK_MANPOWER'
-                  ? 'Bulk Manpower – Team Hiring'
-                  : 'Gig Work – Service Booking'}
+                  ? 'Bulk Manpower'
+                  : requirement.businessModel === 'LIVE_IN_24_HOURS'
+                    ? 'Live-in 24 Hours'
+                    : 'Gig Work'}
             </Badge>
             <p className="mt-1 flex items-center gap-1.5 text-sm text-neutral-500">
               <Building2 className="h-3.5 w-3.5 shrink-0" />
@@ -164,10 +173,13 @@ export default function WorkerRequirements() {
   const selectedOffer = offers.find((offer) => offer.id === selectedOfferId) ?? null;
 
   const responseMutation = useMutation({
-    mutationFn: ({ candidateId, decision }: { candidateId: string; decision: 'accept' | 'reject' }) =>
-      decision === 'accept'
-        ? workerService.acceptRequirementOffer(candidateId)
-        : workerService.rejectRequirementOffer(candidateId),
+    mutationFn: ({ candidateId, decision }: { candidateId: string; decision: 'accept' | 'reject' | 'interest' | 'availability' | 'final-confirm' }) => {
+      if (decision === 'reject') return workerService.rejectRequirementOffer(candidateId);
+      if (decision === 'interest') return workerService.expressRequirementInterest(candidateId);
+      if (decision === 'availability') return workerService.confirmRequirementAvailability(candidateId);
+      if (decision === 'final-confirm') return workerService.finalConfirmRequirement(candidateId);
+      return workerService.acceptRequirementOffer(candidateId);
+    },
     onSuccess: async (result, variables) => {
       queryClient.setQueryData<WorkerRequirementOffer[]>(QUERY_KEY, (current) =>
         current?.map((offer) => offer.id === result.id
@@ -177,6 +189,9 @@ export default function WorkerRequirements() {
               acceptedAt: result.acceptedAt,
               assignedAt: result.assignedAt,
               rejectedAt: result.rejectedAt,
+              interestedAt: result.interestedAt,
+              availabilityConfirmedAt: result.availabilityConfirmedAt,
+              finalConfirmedAt: result.finalConfirmedAt,
             }
           : offer)
       );
@@ -185,7 +200,16 @@ export default function WorkerRequirements() {
         await queryClient.invalidateQueries({ queryKey: ['worker-profile'] });
       }
       setSelectedOfferId(null);
-      toast.success(variables.decision === 'accept' ? 'Requirement offer accepted' : 'Requirement offer rejected');
+      const successMessage = variables.decision === 'interest'
+        ? 'Your interest was sent'
+        : variables.decision === 'availability'
+          ? 'Your availability was confirmed'
+          : variables.decision === 'final-confirm'
+            ? 'Assignment confirmed'
+            : variables.decision === 'accept'
+              ? 'Replacement offer accepted'
+              : 'Requirement opportunity declined';
+      toast.success(successMessage);
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.message || 'Unable to update this requirement offer');
@@ -194,13 +218,14 @@ export default function WorkerRequirements() {
 
   const pendingOffers = offers.filter(canRespond);
   const assignments = offers.filter((offer) =>
-    offer.status === 'ASSIGNED' &&
+    ['ASSIGNED', 'JOINED', 'ACTIVE_DUTY'].includes(offer.status) &&
     !offer.isReplaced &&
-    ['OPEN', 'MATCHING', 'FILLED'].includes(offer.requirement.status)
+    ['CUSTOMER_REVIEW', 'FILLED', 'IN_PROGRESS'].includes(offer.requirement.status)
   );
   const previousOffers = offers.filter((offer) =>
     offer.status === 'REJECTED' ||
     offer.status === 'EXPIRED' ||
+    offer.status === 'COMPLETED' ||
     offer.isReplaced ||
     (offer.status === 'ASSIGNED' && ['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(offer.requirement.status)) ||
     (offer.status === 'OFFERED' && !canRespond(offer))
@@ -279,10 +304,12 @@ export default function WorkerRequirements() {
                 </DialogHeader>
                 <Badge variant="outline" className="w-fit">
                   {selectedOffer.requirement.businessModel === 'REGULAR_EMPLOYMENT'
-                    ? 'Regular Employment – Staff Hiring'
+                    ? 'Regular Employment'
                     : selectedOffer.requirement.businessModel === 'BULK_MANPOWER'
-                      ? 'Bulk Manpower – Team Hiring'
-                      : 'Gig Work – Service Booking'}
+                      ? 'Bulk Manpower'
+                      : selectedOffer.requirement.businessModel === 'LIVE_IN_24_HOURS'
+                        ? 'Live-in 24 Hours'
+                        : 'Gig Work'}
                 </Badge>
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -358,6 +385,10 @@ export default function WorkerRequirements() {
 
                   <div className="space-y-1 text-xs text-neutral-500">
                     {formatDate(selectedOffer.offeredAt) && <p>Offered: {new Date(selectedOffer.offeredAt!).toLocaleString()}</p>}
+                    {formatDate(selectedOffer.interestedAt) && <p>Interest sent: {new Date(selectedOffer.interestedAt!).toLocaleString()}</p>}
+                    {formatDate(selectedOffer.availabilityConfirmedAt) && <p>Availability confirmed: {new Date(selectedOffer.availabilityConfirmedAt!).toLocaleString()}</p>}
+                    {formatDate(selectedOffer.customerAcceptedAt) && <p>Customer accepted: {new Date(selectedOffer.customerAcceptedAt!).toLocaleString()}</p>}
+                    {formatDate(selectedOffer.finalConfirmedAt) && <p>Final confirmation: {new Date(selectedOffer.finalConfirmedAt!).toLocaleString()}</p>}
                     {formatDate(selectedOffer.acceptedAt) && <p>Accepted: {new Date(selectedOffer.acceptedAt!).toLocaleString()}</p>}
                     {formatDate(selectedOffer.assignedAt) && <p>Assigned: {new Date(selectedOffer.assignedAt!).toLocaleString()}</p>}
                     {formatDate(selectedOffer.rejectedAt) && <p>Rejected: {new Date(selectedOffer.rejectedAt!).toLocaleString()}</p>}
@@ -376,14 +407,13 @@ export default function WorkerRequirements() {
                         onClick={() => responseMutation.mutate({ candidateId: selectedOffer.id, decision: 'reject' })}
                         disabled={responseMutation.isPending}
                       >
-                        {responseMutation.isPending && responseMutation.variables?.decision === 'reject' ? 'Rejecting…' : 'Reject'}
+                        {responseMutation.isPending && responseMutation.variables?.decision === 'reject' ? 'Declining…' : 'Decline'}
                       </Button>
-                      <Button
-                        onClick={() => responseMutation.mutate({ candidateId: selectedOffer.id, decision: 'accept' })}
-                        disabled={responseMutation.isPending}
-                      >
-                        {responseMutation.isPending && responseMutation.variables?.decision === 'accept' ? 'Accepting…' : 'Accept'}
-                      </Button>
+                      {selectedOffer.status === 'RECOMMENDED' && <Button onClick={() => responseMutation.mutate({ candidateId: selectedOffer.id, decision: 'interest' })} disabled={responseMutation.isPending}>{responseMutation.isPending && responseMutation.variables?.decision === 'interest' ? 'Sending…' : 'I’m interested'}</Button>}
+                      {selectedOffer.status === 'INTERESTED' && <Button onClick={() => responseMutation.mutate({ candidateId: selectedOffer.id, decision: 'availability' })} disabled={responseMutation.isPending}>{responseMutation.isPending && responseMutation.variables?.decision === 'availability' ? 'Confirming…' : 'Confirm availability'}</Button>}
+                      {selectedOffer.status === 'CUSTOMER_ACCEPTED' && <Button onClick={() => responseMutation.mutate({ candidateId: selectedOffer.id, decision: 'final-confirm' })} disabled={responseMutation.isPending}>{responseMutation.isPending && responseMutation.variables?.decision === 'final-confirm' ? 'Confirming…' : 'Confirm assignment'}</Button>}
+                      {selectedOffer.status === 'OFFERED' && <Button onClick={() => responseMutation.mutate({ candidateId: selectedOffer.id, decision: 'accept' })} disabled={responseMutation.isPending}>{responseMutation.isPending && responseMutation.variables?.decision === 'accept' ? 'Accepting…' : 'Accept replacement'}</Button>}
+                      {['AVAILABILITY_CONFIRMED', 'SHORTLISTED', 'PRIMARY', 'BACKUP'].includes(selectedOffer.status) && <p className="self-center text-sm text-neutral-500">Your response is recorded. NearPassway is reviewing this opportunity.</p>}
                     </div>
                   )}
                 </div>

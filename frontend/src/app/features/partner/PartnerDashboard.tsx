@@ -216,7 +216,7 @@ export default function PartnerDashboard() {
                         </div>
                       </div>
                       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-                        <MetricCard title="Open requirements" value={summaryQuery.data.assignments.openRequirements} icon={ClipboardList} detail="Open or matching" />
+                        <MetricCard title="Active requirements" value={summaryQuery.data.assignments.openRequirements} icon={ClipboardList} detail="Open, matching, review, or in progress" />
                         <MetricCard title="Pending offers" value={summaryQuery.data.assignments.pendingOffers} icon={Clock3} detail="Awaiting a worker response" />
                         <MetricCard title="Confirmed assignments" value={summaryQuery.data.assignments.confirmedAssignments} icon={CheckCircle2} detail="Active assignments accepted by workers" />
                         <MetricCard title="Upcoming assignments" value={summaryQuery.data.assignments.upcomingAssignments} icon={CalendarClock} detail="Confirmed with a future joining date" />

@@ -8,7 +8,7 @@ import {
   compareWorkerLocationPriority,
   type WorkerLocationMatchType,
 } from "../../utils/workerLocation";
-import { recordMiniAdminAction } from "../audit/activity-log.service";
+import { recordMiniAdminAction, recordRequirementActivity } from "../audit/activity-log.service";
 
 type MiniAdminRequirementScope = {
   requirementScope: Prisma.RequirementWhereInput;
@@ -22,7 +22,9 @@ type RequirementForMatching = {
   subCategoryId: string;
   city: string;
   state: string | null;
-  businessModel?: "REGULAR_EMPLOYMENT" | "GIG_WORK" | "BULK_MANPOWER";
+  businessModel?: "REGULAR_EMPLOYMENT" | "GIG_WORK" | "BULK_MANPOWER" | "LIVE_IN_24_HOURS";
+  source: "NEARPASSWAY_CUSTOMER" | "PARTNER_CLIENT";
+  createdById: string;
   shiftTiming?: string | null;
   salaryBudget: number | null;
   minExperience: number;
@@ -99,8 +101,18 @@ const employmentPreferenceEligibilityWhere = (requirement: RequirementForMatchin
 export const findMatchingWorkers = async (
   requirement: RequirementForMatching
 ): Promise<MatchResult[]> => {
+  const partnerWorkerScope = requirement.source === "PARTNER_CLIENT"
+    ? await prisma.partnerProfile.findUnique({
+        where: { userId: requirement.createdById },
+        select: { id: true },
+      })
+    : null;
+  const partnerWorkerFilter = requirement.source === "PARTNER_CLIENT"
+    ? { partnerId: partnerWorkerScope?.id ?? "__no_partner__" }
+    : {};
   const workers = await prisma.workerProfile.findMany({
     where: {
+      ...partnerWorkerFilter,
       experience: {
         gte: requirement.minExperience,
       },
@@ -140,9 +152,9 @@ export const findMatchingWorkers = async (
     prisma.requirementCandidate.findMany({
       where: {
         workerProfileId: { in: workers.map((worker) => worker.id) },
-        status: "ASSIGNED",
+        status: { in: ["ASSIGNED", "JOINED", "ACTIVE_DUTY"] },
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
-        requirement: { status: { in: ["OPEN", "MATCHING", "FILLED"] } },
+        requirement: { status: { in: ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "FILLED", "IN_PROGRESS"] } },
       },
       select: { workerProfileId: true },
     }),
@@ -351,8 +363,12 @@ export const findMatchingWorkers = async (
 export const getRequirementMatchingExclusionSummary = async (
   requirement: RequirementForMatching
 ) => {
+  const partnerWorkerScope = requirement.source === "PARTNER_CLIENT"
+    ? await prisma.partnerProfile.findUnique({ where: { userId: requirement.createdById }, select: { id: true } })
+    : null;
   const workers = await prisma.workerProfile.findMany({
     where: {
+      ...(requirement.source === "PARTNER_CLIENT" ? { partnerId: partnerWorkerScope?.id ?? "__no_partner__" } : {}),
       experience: { gte: requirement.minExperience },
       skills: { some: { subCategoryId: requirement.subCategoryId } },
       ...(requirement.assignmentMode === "PREFERRED_SINGLE" &&
@@ -388,9 +404,9 @@ export const getRequirementMatchingExclusionSummary = async (
     prisma.requirementCandidate.findMany({
       where: {
         workerProfileId: { in: workers.map((worker) => worker.id) },
-        status: "ASSIGNED",
+        status: { in: ["ASSIGNED", "JOINED", "ACTIVE_DUTY"] },
         replacementRequestsCurrent: { none: { status: "RESOLVED" } },
-        requirement: { status: { in: ["OPEN", "MATCHING", "FILLED"] } },
+        requirement: { status: { in: ["OPEN", "MATCHING", "CUSTOMER_REVIEW", "FILLED", "IN_PROGRESS"] } },
       },
       select: { workerProfileId: true },
     }),
@@ -440,11 +456,12 @@ export const generateRequirementMatches = async (
     throw new Error("Requirement not found");
   }
 
-  await assertRequirementOwner(userId, requirement, isAdmin);
+  const requirementActor = await assertRequirementOwner(userId, requirement, isAdmin);
 
   if (
     requirement.status !== "OPEN" &&
-    requirement.status !== "MATCHING"
+    requirement.status !== "MATCHING" &&
+    requirement.status !== "IN_PROGRESS"
   ) {
     throw new Error(
       "Only open requirements can be matched"
@@ -471,24 +488,16 @@ export const generateRequirementMatches = async (
     ? allMatches.filter((match) => permittedWorkerIds.has(match.workerProfileId))
     : allMatches;
 
-  const owningPartner =
-    requirement.source === "PARTNER_CLIENT"
-      ? await prisma.partnerProfile.findUnique({
-          where: { userId: requirement.createdById },
-          select: { id: true },
-        })
-      : null;
-
   return prisma.$transaction(async (tx) => {
     // Serialize matching against cancellation and assignment transitions.
     const matching = await tx.requirement.updateMany({
       where: {
         AND: [
-          { id: requirementId, status: { in: ["OPEN", "MATCHING"] } },
+          { id: requirementId, status: { in: ["OPEN", "MATCHING", "IN_PROGRESS"] } },
           ...(miniAdminScope ? [miniAdminScope.requirementScope] : []),
         ],
       },
-      data: { status: "MATCHING" },
+      data: { status: requirement.status === "IN_PROGRESS" ? "IN_PROGRESS" : "MATCHING" },
     });
     if (matching.count !== 1) {
       throw new Error("Only open requirements can be matched");
@@ -517,11 +526,18 @@ export const generateRequirementMatches = async (
 
       // Never destroy a candidate's progress when matching runs again.
       const shouldPreserveStatus =
+        previousStatus === "INTERESTED" ||
+        previousStatus === "AVAILABILITY_CONFIRMED" ||
         previousStatus === "SHORTLISTED" ||
         previousStatus === "PRIMARY" ||
         previousStatus === "BACKUP" ||
         previousStatus === "OFFERED" ||
+        previousStatus === "CUSTOMER_ACCEPTED" ||
+        previousStatus === "FINAL_CONFIRMED" ||
         previousStatus === "ASSIGNED" ||
+        previousStatus === "JOINED" ||
+        previousStatus === "ACTIVE_DUTY" ||
+        previousStatus === "COMPLETED" ||
         previousStatus === "REJECTED" ||
         previousStatus === "EXPIRED";
 
@@ -539,7 +555,8 @@ export const generateRequirementMatches = async (
           matchScore: match.score,
           matchReason: match.reason,
           rank: index + 1,
-          partnerId: owningPartner?.id ?? match.partnerId,
+          partnerId: match.partnerId,
+          notifiedAt: new Date(),
         },
         update: {
           matchScore: match.score,
@@ -558,8 +575,18 @@ export const generateRequirementMatches = async (
         "REQUIREMENT",
         requirementId,
         null,
-        { before: { status: requirement.status }, after: { status: "MATCHING", candidateCount: matches.length } }
+        { before: { status: requirement.status }, after: { status: requirement.status === "IN_PROGRESS" ? "IN_PROGRESS" : "MATCHING", candidateCount: matches.length } }
       );
+    } else if (userId) {
+      await recordRequirementActivity(tx, {
+        actorId: userId,
+        actorRole: isAdmin ? "ADMIN" : requirementActor?.role ?? "ADMIN",
+        action: "REQUIREMENT_MATCHES_GENERATED",
+        requirementId,
+        previousStatus: requirement.status,
+        newStatus: requirement.status === "IN_PROGRESS" ? "IN_PROGRESS" : "MATCHING",
+        metadata: { candidateCount: matches.length },
+      });
     }
 
     return tx.requirementCandidate.findMany({

@@ -12,6 +12,8 @@ import {
   assignCrmRequirementWorker,
 } from "./crm.service";
 import { AuthRequest } from "../../middleware/authMiddleware";
+import { designateRequirementCandidate, verifyRequirementCandidate, transitionRequirementDuty } from "../requirement/lifecycle.service";
+import { z } from "zod";
 
 /* =========================================================
    HELPER
@@ -262,7 +264,7 @@ export const generateCrmMatchesHandler =
       }
 
   const matches =
-  await generateCrmMatches(id);
+  await generateCrmMatches(id, req.user!.userId);
 
       return res.status(200).json({
         success: true,
@@ -330,8 +332,8 @@ export const buildCrmAssignmentPoolHandler =
         });
       }
 
-     const pool =
-  await buildCrmAssignmentPool(id);
+ const pool =
+  await buildCrmAssignmentPool(id, req.user!.userId);
 
       return res.status(200).json({
         success: true,
@@ -423,7 +425,8 @@ export const assignCrmRequirementWorkerHandler =
       const assignment =
   await assignCrmRequirementWorker(
     id,
-    workerProfileId
+    workerProfileId,
+    req.user!.userId
   );
 
       return res.status(200).json({
@@ -479,3 +482,44 @@ export const assignCrmRequirementWorkerHandler =
       });
     }
   };
+
+export const verifyCrmRequirementCandidateHandler = async (req: AuthRequest, res: Response) => {
+  try {
+    const data = await verifyRequirementCandidate(req.user!.userId, String(req.params.id), String(req.params.candidateId));
+    return res.json({ success: true, data });
+  } catch (error: any) {
+    return res.status(error.message.includes("not found") ? 404 : 400).json({ success: false, message: error.message });
+  }
+};
+
+export const designateCrmRequirementCandidateHandler = async (req: AuthRequest, res: Response) => {
+  try {
+    const input = z.object({ designation: z.enum(["PRIMARY", "BACKUP"]) }).strict().parse(req.body);
+    const data = await designateRequirementCandidate(req.user!.userId, String(req.params.id), String(req.params.candidateId), input.designation);
+    return res.json({ success: true, data });
+  } catch (error: any) {
+    const message = error.issues?.[0]?.message || error.message;
+    return res.status(error.issues ? 400 : message.includes("not found") ? 404 : 400).json({ success: false, message });
+  }
+};
+
+export const transitionCrmRequirementDutyHandler = async (req: AuthRequest, res: Response) => {
+  try {
+    const input = z.object({
+      status: z.enum(["JOINED", "ACTIVE_DUTY", "COMPLETED"]),
+      reason: z.string().trim().max(1000).optional(),
+      nextFollowUpAt: z.string().datetime().optional(),
+    }).strict().parse(req.body);
+    const data = await transitionRequirementDuty(
+      req.user!.userId,
+      String(req.params.id),
+      String(req.params.candidateId),
+      input.status,
+      input,
+    );
+    return res.json({ success: true, data });
+  } catch (error: any) {
+    const message = error.issues?.[0]?.message || error.message;
+    return res.status(error.issues ? 400 : message.includes("not found") ? 404 : 400).json({ success: false, message });
+  }
+};

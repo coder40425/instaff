@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
 import { crmService } from '../../../services/api';
-import type { RequirementStatus } from '../../../types';
+import type { BusinessModel, RequirementStatus } from '../../../types';
 import {
   AlertCircle,
   ArrowRight,
@@ -22,7 +22,9 @@ const REQUIREMENT_STATUS_LABELS: Record<RequirementStatus, string> = {
   DRAFT: 'Draft',
   OPEN: 'Open',
   MATCHING: 'Matching',
+  CUSTOMER_REVIEW: 'Customer Review',
   FILLED: 'Filled',
+  IN_PROGRESS: 'In Progress',
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
   EXPIRED: 'Expired',
@@ -32,10 +34,19 @@ const REQUIREMENT_STATUS_STYLES: Record<RequirementStatus, string> = {
   DRAFT: 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400',
   OPEN: 'bg-blue-100 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300',
   MATCHING: 'bg-amber-100 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300',
+  CUSTOMER_REVIEW: 'bg-purple-100 dark:bg-purple-900/20 text-purple-700 dark:text-purple-300',
   FILLED: 'bg-green-100 dark:bg-green-900/20 text-green-700 dark:text-green-300',
+  IN_PROGRESS: 'bg-teal-100 dark:bg-teal-900/20 text-teal-700 dark:text-teal-300',
   COMPLETED: 'bg-black dark:bg-white text-white dark:text-black',
   CANCELLED: 'bg-red-100 dark:bg-red-900/20 text-red-700 dark:text-red-300',
   EXPIRED: 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400',
+};
+
+const BUSINESS_MODEL_LABELS: Record<BusinessModel, string> = {
+  REGULAR_EMPLOYMENT: 'Regular Employment',
+  GIG_WORK: 'Gig Work',
+  BULK_MANPOWER: 'Bulk Manpower',
+  LIVE_IN_24_HOURS: 'Live-in 24 Hours',
 };
 
 function StatusBadge({ status }: { status: RequirementStatus }) {
@@ -173,7 +184,7 @@ export default function CrmOverview() {
       key: 'requirementsNeedingAssignment',
       label: 'Requirements Needing Assignment',
       value: attention.requirementsNeedingAssignment,
-      hint: 'Matching requirements with candidates ready to be assigned',
+      hint: 'Requirements under review or in progress that still need workers assigned',
       href: '/admin/crm/requirements',
     },
     {
@@ -223,7 +234,7 @@ export default function CrmOverview() {
         </div>
 
         {/* ── Requirements summary ──────────────────────────────────── */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
@@ -239,13 +250,21 @@ export default function CrmOverview() {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
-                Matching Requirements
+                Matching &amp; Review
               </CardTitle>
               <RefreshCw className="h-5 w-5 text-amber-600" />
             </CardHeader>
             <CardContent>
               <p className="text-3xl font-bold">{requirements.matching}</p>
             </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-sm font-medium text-neutral-600 dark:text-neutral-400">In Progress</CardTitle>
+              <Users className="h-5 w-5 text-teal-600" />
+            </CardHeader>
+            <CardContent><p className="text-3xl font-bold">{requirements.inProgress}</p></CardContent>
           </Card>
 
           <Card>
@@ -294,7 +313,7 @@ export default function CrmOverview() {
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 pt-3 text-sm dark:border-neutral-800">
                 <span className="text-neutral-600 dark:text-neutral-400">
-                  Active requirements (Open + Matching)
+                  Active requirements
                 </span>
                 <span className="font-semibold">{requirements.active}</span>
               </div>
@@ -392,9 +411,7 @@ export default function CrmOverview() {
                             <span className="truncate text-xs text-neutral-500 dark:text-neutral-400">
                               {req.category?.name}
                             </span>
-                            {req.businessModel === 'BULK_MANPOWER' && (
-                              <Badge variant="outline">Bulk Manpower</Badge>
-                            )}
+                            <Badge variant="outline">{BUSINESS_MODEL_LABELS[req.businessModel]}</Badge>
                           </span>
                           <span className="mt-0.5 block truncate text-xs text-neutral-500 dark:text-neutral-400">
                             {[shortId(req.id), req.city, `Joining ${formatDate(req.joiningDate)}`]

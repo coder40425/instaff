@@ -30,7 +30,6 @@ import {
   UserCheck,
   BriefcaseBusiness,
   CheckCircle2,
-  ShieldCheck,
   User,
   ArrowLeft,
   Info,
@@ -41,7 +40,9 @@ const REQUIREMENT_STATUS_STYLES: Record<RequirementStatus, string> = {
   DRAFT: 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
   OPEN: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
   MATCHING: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
+  CUSTOMER_REVIEW: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300',
   FILLED: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300',
+  IN_PROGRESS: 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300',
   COMPLETED: 'bg-black text-white dark:bg-white dark:text-black',
   CANCELLED: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
   EXPIRED: 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
@@ -50,16 +51,30 @@ const REQUIREMENT_STATUS_STYLES: Record<RequirementStatus, string> = {
 const STATUS_STYLES: Record<RequirementCandidateStatus, string> = {
   RECOMMENDED:
     'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300',
+  INTERESTED:
+    'bg-cyan-100 dark:bg-cyan-900/20 text-cyan-700 dark:text-cyan-300',
+  AVAILABILITY_CONFIRMED:
+    'bg-sky-100 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300',
   SHORTLISTED:
     'bg-blue-100 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300',
   PRIMARY:
     'bg-purple-100 dark:bg-purple-900/20 text-purple-700 dark:text-purple-300',
   BACKUP:
     'bg-amber-100 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300',
+  CUSTOMER_ACCEPTED:
+    'bg-indigo-100 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300',
   OFFERED:
     'bg-blue-100 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300',
   ASSIGNED:
     'bg-green-100 dark:bg-green-900/20 text-green-700 dark:text-green-300',
+  FINAL_CONFIRMED:
+    'bg-lime-100 dark:bg-lime-900/20 text-lime-700 dark:text-lime-300',
+  JOINED:
+    'bg-emerald-100 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300',
+  ACTIVE_DUTY:
+    'bg-teal-100 dark:bg-teal-900/20 text-teal-700 dark:text-teal-300',
+  COMPLETED:
+    'bg-black text-white dark:bg-white dark:text-black',
   REJECTED:
     'bg-red-100 dark:bg-red-900/20 text-red-700 dark:text-red-300',
   EXPIRED:
@@ -69,11 +84,18 @@ const STATUS_STYLES: Record<RequirementCandidateStatus, string> = {
 // Coloured left edge so a candidate's state reads at a glance.
 const STATUS_ACCENT: Record<RequirementCandidateStatus, string> = {
   RECOMMENDED: 'border-l-neutral-400 dark:border-l-neutral-600',
+  INTERESTED: 'border-l-cyan-500',
+  AVAILABILITY_CONFIRMED: 'border-l-sky-500',
   SHORTLISTED: 'border-l-blue-500',
   PRIMARY: 'border-l-purple-500',
   BACKUP: 'border-l-amber-500',
+  CUSTOMER_ACCEPTED: 'border-l-indigo-500',
   OFFERED: 'border-l-blue-500',
   ASSIGNED: 'border-l-green-500',
+  FINAL_CONFIRMED: 'border-l-lime-500',
+  JOINED: 'border-l-emerald-500',
+  ACTIVE_DUTY: 'border-l-teal-500',
+  COMPLETED: 'border-l-black dark:border-l-white',
   REJECTED: 'border-l-red-500',
   EXPIRED: 'border-l-neutral-300 dark:border-l-neutral-700',
 };
@@ -256,55 +278,13 @@ export default function RequirementDetailsPage() {
     },
   });
 
-  const matchMutation = useMutation({
-    mutationFn: () => matchingService.generateMatches(id!),
-
+  const acceptMutation = useMutation({
+    mutationFn: (candidateId: string) => requirementService.acceptCandidate(id!, candidateId),
     onSuccess: () => {
-      toast.success('Matching candidates generated');
+      toast.success('Candidate accepted. The worker will confirm the assignment.');
       invalidate();
     },
-
-    onError: (e: any) => {
-      toast.error(
-        e.response?.data?.message || 'Failed to generate matches'
-      );
-    },
-  });
-
-  const poolMutation = useMutation({
-    mutationFn: () => matchingService.buildAssignmentPool(id!),
-
-    onSuccess: () => {
-      toast.success('Assignment pool built');
-      invalidate();
-    },
-
-    onError: (e: any) => {
-      toast.error(
-        e.response?.data?.message ||
-          'Failed to build assignment pool'
-      );
-    },
-  });
-
-  const assignMutation = useMutation({
-    mutationFn: (workerProfileId: string) =>
-      matchingService.sendAssignmentOffer(id!, workerProfileId),
-
-    onSuccess: (candidate) => {
-      toast.success(
-        candidate.status === 'OFFERED'
-          ? 'Assignment offer sent. Waiting for worker acceptance.'
-          : `Candidate status updated: ${candidate.status}`
-      );
-      invalidate();
-    },
-
-    onError: (e: any) => {
-      toast.error(
-        e.response?.data?.message || 'Failed to send assignment offer'
-      );
-    },
+    onError: (e: any) => toast.error(e.response?.data?.message || 'Unable to accept this candidate'),
   });
 
   const replacementMutation = useMutation({
@@ -381,10 +361,6 @@ export default function RequirementDetailsPage() {
     (candidate) => candidate.status === 'PRIMARY'
   );
 
-  const offeredCandidates = candidates.filter(
-    (candidate) => candidate.status === 'OFFERED'
-  );
-
   const replacementRequests = requirement.replacementRequests ?? [];
   const replacedCandidateIds = new Set(
     replacementRequests
@@ -393,31 +369,15 @@ export default function RequirementDetailsPage() {
   );
   const assignedCandidates = candidates.filter(
     (candidate) =>
-      candidate.status === 'ASSIGNED' &&
+      ['ASSIGNED', 'JOINED', 'ACTIVE_DUTY', 'COMPLETED'].includes(candidate.status) &&
       !replacedCandidateIds.has(candidate.id) &&
-      ['OPEN', 'MATCHING', 'FILLED'].includes(requirement.status)
+      ['CUSTOMER_REVIEW', 'FILLED', 'IN_PROGRESS', 'COMPLETED'].includes(requirement.status)
   );
+
+  const customerAcceptedCandidates = candidates.filter((candidate) => candidate.status === 'CUSTOMER_ACCEPTED' || candidate.status === 'FINAL_CONFIRMED');
 
   const backupCandidates = candidates.filter(
     (candidate) => candidate.status === 'BACKUP'
-  );
-
-  const recommendedCandidates = candidates.filter(
-    (candidate) =>
-      candidate.status === 'RECOMMENDED' ||
-      candidate.status === 'SHORTLISTED'
-  );
-
-  const otherCandidates = candidates.filter(
-    (candidate) =>
-      ![
-        'PRIMARY',
-        'ASSIGNED',
-        'OFFERED',
-        'BACKUP',
-        'RECOMMENDED',
-        'SHORTLISTED',
-      ].includes(candidate.status)
   );
 
   const assignedCount = assignedCandidates.length;
@@ -435,11 +395,7 @@ export default function RequirementDetailsPage() {
     { label: 'Backups', value: String(backupCandidates.length) },
   ];
 
-  const assignCandidate = (candidate: RequirementCandidate) => {
-    if (candidate.workerProfile) {
-      assignMutation.mutate(candidate.workerProfile.id);
-    }
-  };
+  const assignCandidate = (candidate: RequirementCandidate) => acceptMutation.mutate(candidate.id);
 
   /* Replacement controls shown inside each confirmed assignment. */
   const renderReplacementControls = (candidate: RequirementCandidate) => {
@@ -493,7 +449,7 @@ export default function RequirementDetailsPage() {
 
   const sectionProps = {
     onAssign: assignCandidate,
-    assigning: assignMutation.isPending,
+    assigning: acceptMutation.isPending,
     navigate,
   };
 
@@ -530,10 +486,12 @@ export default function RequirementDetailsPage() {
 
                   <Badge variant="outline">
                     {requirement.businessModel === 'REGULAR_EMPLOYMENT'
-                      ? 'Regular Employment – Staff Hiring'
+                      ? 'Regular Employment'
                       : requirement.businessModel === 'BULK_MANPOWER'
-                        ? 'Bulk Manpower – Team Hiring'
-                        : 'Gig Work – Service Booking'}
+                        ? 'Bulk Manpower'
+                        : requirement.businessModel === 'LIVE_IN_24_HOURS'
+                          ? 'Live-in 24 Hours'
+                          : 'Gig Work'}
                   </Badge>
 
                   <Badge className={REQUIREMENT_STATUS_STYLES[requirement.status]}>
@@ -563,7 +521,7 @@ export default function RequirementDetailsPage() {
                   </Button>
                 )}
 
-                {['DRAFT', 'OPEN', 'MATCHING', 'EXPIRED'].includes(requirement.status) && (
+                {['DRAFT', 'OPEN', 'MATCHING', 'CUSTOMER_REVIEW', 'EXPIRED'].includes(requirement.status) && (
                   <Button
                     size="sm"
                     variant="destructive"
@@ -693,61 +651,6 @@ export default function RequirementDetailsPage() {
             MATCHING CONTROLS
         ============================================================ */}
 
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-sm font-semibold">Find matching workers</p>
-                <p className="text-xs text-neutral-500">
-                  {candidates.length === 0
-                    ? 'No matches yet. Generate matches to find eligible workers.'
-                    : `${candidates.length} eligible candidate${candidates.length !== 1 ? 's' : ''} found.`}
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-
-                <Button
-                  size="sm"
-                  className="w-full gap-2 sm:w-auto"
-                  onClick={() => matchMutation.mutate()}
-                  disabled={matchMutation.isPending}
-                >
-                  <RefreshCw
-                    className={`w-4 h-4 ${
-                      matchMutation.isPending
-                        ? 'animate-spin'
-                        : ''
-                    }`}
-                  />
-
-                  {matchMutation.isPending
-                    ? 'Finding workers…'
-                    : 'Generate Matches'}
-                </Button>
-
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full gap-2 sm:w-auto"
-                  onClick={() => poolMutation.mutate()}
-                  disabled={
-                    poolMutation.isPending ||
-                    candidates.length === 0
-                  }
-                >
-                  <Layers className="w-4 h-4" />
-
-                  {poolMutation.isPending
-                    ? 'Building pool…'
-                    : 'Build Assignment Pool'}
-                </Button>
-
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
         {/* ============================================================
             CONFIRMED ASSIGNMENTS (with replacement controls)
         ============================================================ */}
@@ -770,7 +673,7 @@ export default function RequirementDetailsPage() {
                   key={candidate.id}
                   candidate={candidate}
                   onAssign={() => undefined}
-                  assigning={assignMutation.isPending}
+                  assigning={acceptMutation.isPending}
                   navigate={navigate}
                   footer={renderReplacementControls(candidate)}
                 />
@@ -779,34 +682,20 @@ export default function RequirementDetailsPage() {
           </CardContent>
         </Card>
 
-        {/* ============================================================
-            OFFERS / PRIMARY / RECOMMENDED / BACKUP / OTHER
-        ============================================================ */}
-
         <CandidateSection
-          title="Assignment Offers"
-          hint="Waiting for workers to accept."
-          icon={UserCheck}
-          iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/20 dark:text-blue-300"
-          candidates={offeredCandidates}
+          title="Accepted by you"
+          hint="Waiting for each worker's final confirmation."
+          icon={CheckCircle2}
+          candidates={customerAcceptedCandidates}
           {...sectionProps}
         />
 
         <CandidateSection
-          title="Primary Matches"
+          title="Primary candidates"
           hint="Best candidates for this requirement."
           icon={UserCheck}
           iconClass="bg-purple-100 text-purple-600 dark:bg-purple-900/20 dark:text-purple-300"
           candidates={primaryCandidates}
-          {...sectionProps}
-        />
-
-        <CandidateSection
-          title="Recommended Candidates"
-          hint="Ranked by match score."
-          icon={ShieldCheck}
-          iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/20 dark:text-blue-300"
-          candidates={recommendedCandidates}
           {...sectionProps}
         />
 
@@ -816,12 +705,6 @@ export default function RequirementDetailsPage() {
           icon={Layers}
           iconClass="bg-amber-100 text-amber-600 dark:bg-amber-900/20 dark:text-amber-300"
           candidates={backupCandidates}
-          {...sectionProps}
-        />
-
-        <CandidateSection
-          title="Other Candidates"
-          candidates={otherCandidates}
           {...sectionProps}
         />
 
@@ -843,7 +726,6 @@ export default function RequirementDetailsPage() {
                     <span>{request.currentAssignmentCandidate?.workerProfile.user.name ?? 'Original worker'}</span>
                     {request.replacementCandidate && <span>→ {request.replacementCandidate.workerProfile.user.name}</span>}
                   </div>
-                  <p className="mt-1 text-xs text-neutral-500">{request.reason}</p>
                 </div>
               ))}
             </CardContent>
@@ -858,14 +740,26 @@ export default function RequirementDetailsPage() {
           <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
           <p>
             <span className="font-medium text-neutral-600 dark:text-neutral-300">How matching works: </span>
-            Candidates are ranked based on the requirement
-            and worker profile. Build the assignment pool to
-            organize the best candidates as primary and backup
-            workers. Sending an assignment offer does not confirm
-            the worker; the assignment is confirmed only after the
-            worker accepts.
+            Workers first respond to the opportunity and confirm availability. NearPassway admins verify candidates and prepare primary and backup choices. You accept your preferred worker, then the worker confirms before assignment.
           </p>
         </div>
+
+        {!!requirement.activity?.length && (
+          <Card>
+            <SectionHeader title="Requirement history" count={requirement.activity.length} />
+            <CardContent className="space-y-3">
+              {requirement.activity.map((event) => (
+                <div key={event.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 pb-2 last:border-0 last:pb-0 dark:border-neutral-800">
+                  <div>
+                    <p className="text-sm font-medium">{event.action.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (letter) => letter.toUpperCase())}</p>
+                    {event.previousStatus && event.newStatus && <p className="text-xs text-neutral-500">{event.previousStatus.replace(/_/g, ' ')} → {event.newStatus.replace(/_/g, ' ')}</p>}
+                  </div>
+                  <time className="text-xs text-neutral-500">{formatDateTime(event.createdAt)}</time>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
 
       </div>
     </PageLayout>
@@ -1107,7 +1001,7 @@ function CandidateCard({
             >
               <UserCheck className="h-3.5 w-3.5" />
 
-              {assigning ? 'Sending offer…' : 'Send Assignment Offer'}
+              {assigning ? 'Accepting…' : 'Accept worker'}
             </Button>
           )}
 
