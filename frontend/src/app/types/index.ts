@@ -101,7 +101,8 @@ export type EducationLevel =
 export type BusinessModel =
   | 'REGULAR_EMPLOYMENT'
   | 'GIG_WORK'
-  | 'BULK_MANPOWER';
+  | 'BULK_MANPOWER'
+  | 'LIVE_IN_24_HOURS';
 
 export type WorkMode = 'ON_SITE' | 'REMOTE';
 
@@ -291,6 +292,7 @@ export interface MiniAdminComplaint {
 
 export interface MiniAdminRequirement {
   id: string;
+  businessModel: BusinessModel;
   city: string;
   state: string | null;
   joiningDate: string;
@@ -306,16 +308,23 @@ export interface MiniAdminRequirement {
 export interface MiniAdminRequirementDetail extends MiniAdminRequirement {
   assignmentMode: 'PREFERRED_SINGLE' | 'SINGLE_WITH_BACKUP' | 'BULK_WORKFORCE';
   backupPoolSize: number;
+  activity?: RequirementActivity[];
   candidates: Array<{
     id: string;
     workerProfileId: string;
-    status: 'RECOMMENDED' | 'SHORTLISTED' | 'PRIMARY' | 'BACKUP' | 'OFFERED' | 'ASSIGNED' | 'REJECTED' | 'EXPIRED';
+    status: RequirementCandidateStatus;
     matchScore: number | null;
     matchReason: string | null;
     rank: number | null;
     offeredAt: string | null;
     acceptedAt: string | null;
     assignedAt: string | null;
+    availabilityConfirmedAt?: string | null;
+    customerAcceptedAt?: string | null;
+    finalConfirmedAt?: string | null;
+    joinedAt?: string | null;
+    startedAt?: string | null;
+    completedAt?: string | null;
     workerProfile: {
       id: string;
       userId: string;
@@ -621,7 +630,9 @@ export type RequirementStatus =
   | 'DRAFT'
   | 'OPEN'
   | 'MATCHING'
+  | 'CUSTOMER_REVIEW'
   | 'FILLED'
+  | 'IN_PROGRESS'
   | 'COMPLETED'
   | 'CANCELLED'
   | 'EXPIRED';
@@ -632,11 +643,18 @@ export type RequirementSource =
 
 export type RequirementCandidateStatus =
   | 'RECOMMENDED'
+  | 'INTERESTED'
+  | 'AVAILABILITY_CONFIRMED'
   | 'SHORTLISTED'
   | 'PRIMARY'
   | 'BACKUP'
+  | 'CUSTOMER_ACCEPTED'
   | 'OFFERED'
+  | 'FINAL_CONFIRMED'
   | 'ASSIGNED'
+  | 'JOINED'
+  | 'ACTIVE_DUTY'
+  | 'COMPLETED'
   | 'REJECTED'
   | 'EXPIRED';
 
@@ -709,6 +727,12 @@ export interface RequirementCandidate {
   offeredAt?: string | null;
   acceptedAt?: string | null;
   assignedAt?: string | null;
+  availabilityConfirmedAt?: string | null;
+  customerAcceptedAt?: string | null;
+  finalConfirmedAt?: string | null;
+  joinedAt?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
 
   createdAt?: string;
   updatedAt?: string;
@@ -726,6 +750,13 @@ export interface WorkerRequirementOffer {
   acceptedAt?: string | null;
   assignedAt?: string | null;
   rejectedAt?: string | null;
+  interestedAt?: string | null;
+  availabilityConfirmedAt?: string | null;
+  customerAcceptedAt?: string | null;
+  finalConfirmedAt?: string | null;
+  joinedAt?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
   createdAt?: string;
   isReplaced?: boolean;
   companyName?: string | null;
@@ -776,10 +807,27 @@ export interface WorkerRequirementOfferActionResult {
   acceptedAt?: string | null;
   assignedAt?: string | null;
   rejectedAt?: string | null;
+  interestedAt?: string | null;
+  availabilityConfirmedAt?: string | null;
+  finalConfirmedAt?: string | null;
   requirement?: {
     id: string;
     status: RequirementStatus;
   };
+}
+
+export interface RequirementActivity {
+  id: string;
+  action: string;
+  actorId?: string;
+  actorRole: string;
+  previousStatus?: string | null;
+  newStatus?: string | null;
+  reason?: string | null;
+  nextFollowUpAt?: string | null;
+  metadata?: Record<string, unknown> | null;
+  createdAt: string;
+  actor?: { name: string };
 }
 
 export interface Requirement {
@@ -823,6 +871,7 @@ export interface Requirement {
   subCategory?: SubCategory;
   candidates?: RequirementCandidate[];
   replacementRequests?: RequirementReplacementRequest[];
+  activity?: RequirementActivity[];
 }
 
 // ── CRM / Admin Operations ───────────────────────────────────────────────────
@@ -911,6 +960,7 @@ export interface CrmOverviewRequirements {
   open: number;
   matching: number;
   filled: number;
+  inProgress: number;
   active: number;
 
   workersRequired: number;

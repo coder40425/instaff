@@ -10,7 +10,9 @@ import {
   getCrmRequirementPipelineHandler,
   generateCrmMatchesHandler,
   buildCrmAssignmentPoolHandler,
-  assignCrmRequirementWorkerHandler,
+  verifyCrmRequirementCandidateHandler,
+  designateCrmRequirementCandidateHandler,
+  transitionCrmRequirementDutyHandler,
 } from "./crm.controller";
 
 const router = express.Router();
@@ -71,9 +73,8 @@ router.post(
   buildCrmAssignmentPoolHandler
 );
 
-router.post(
-  "/requirements/:id/assign",
-  assignCrmRequirementWorkerHandler
-);
+router.patch("/requirements/:id/candidates/:candidateId/verify", verifyCrmRequirementCandidateHandler);
+router.patch("/requirements/:id/candidates/:candidateId/designation", designateCrmRequirementCandidateHandler);
+router.patch("/requirements/:id/candidates/:candidateId/duty", transitionCrmRequirementDutyHandler);
 
 export default router;

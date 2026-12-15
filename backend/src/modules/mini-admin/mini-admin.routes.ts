@@ -33,6 +33,9 @@ import {
   rejectMiniAdminWorkerHandler,
   suspendMiniAdminWorkerHandler,
   updateMiniAdminPartnerStatusHandler,
+  designateMiniAdminRequirementCandidateHandler,
+  verifyMiniAdminRequirementCandidateHandler,
+  transitionMiniAdminRequirementDutyHandler,
 } from "./mini-admin.controller";
 
 const router = express.Router();
@@ -67,6 +70,9 @@ router.post("/requirements/:requirementId/match", generateMiniAdminRequirementMa
 router.post("/requirements/:requirementId/assignment-pool", buildMiniAdminAssignmentPoolHandler);
 router.post("/requirements/:requirementId/assign", assignMiniAdminRequirementWorkerHandler);
 router.post("/requirements/:requirementId/candidates/:candidateId/replacements", requestMiniAdminAssignmentReplacementHandler);
+router.patch("/requirements/:requirementId/candidates/:candidateId/verify", verifyMiniAdminRequirementCandidateHandler);
+router.patch("/requirements/:requirementId/candidates/:candidateId/designation", designateMiniAdminRequirementCandidateHandler);
+router.patch("/requirements/:requirementId/candidates/:candidateId/duty", transitionMiniAdminRequirementDutyHandler);
 router.patch("/requirements/:requirementId/replacements/:replacementRequestId/cancel", cancelMiniAdminAssignmentReplacementHandler);
 router.get("/requirements/:requirementId", getMiniAdminRequirementHandler);
 

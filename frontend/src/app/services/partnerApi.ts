@@ -1,6 +1,5 @@
 import { api } from './api';
-import type { PublicWorkerProfile } from '../types';
-import type { PartnerAssociatedWorker, PartnerDashboardSummary, PartnerProfile, PartnerProfileUpdate } from '../types/partner';
+import type { PartnerAssociatedWorker, PartnerDashboardSummary, PartnerProfile, PartnerProfileUpdate, PartnerWorkerInvitation, CreatedPartnerWorkerInvitation } from '../types/partner';
 
 export const partnerService = {
   getProfile: async (): Promise<PartnerProfile> => {
@@ -23,8 +22,18 @@ export const partnerService = {
     return response.data.data ?? [];
   },
 
-  associateWorker: async (workerProfileId: string): Promise<PublicWorkerProfile> => {
-    const response = await api.post('/partner/workers', { workerProfileId });
+  getWorkerInvitations: async (): Promise<PartnerWorkerInvitation[]> => {
+    const response = await api.get('/partner/worker-invitations');
+    return response.data.data;
+  },
+
+  inviteWorker: async (data: { phone: string; email: string }): Promise<CreatedPartnerWorkerInvitation> => {
+    const response = await api.post('/partner/worker-invitations', data);
+    return response.data.data;
+  },
+
+  revokeWorkerInvitation: async (invitationId: string): Promise<{ invitationId: string; status: 'REVOKED' }> => {
+    const response = await api.post(`/partner/worker-invitations/${invitationId}/revoke`);
     return response.data.data;
   },
 

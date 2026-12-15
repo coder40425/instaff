@@ -25,7 +25,9 @@ import {
 import { verificationRejectionSchema } from "../partner/partner.validation";
 import { getAllComplaints, rejectComplaint, resolveComplaint } from "../complaints/complaints.service";
 import { BookingCancellationError } from "../booking/cancellation.service";
+import { buildInvitationUrl, sendInvitationEmail } from "../../utils/invitationEmail";
 import { generateRequirementMatches } from "../matching/matching.service";
+import { designateRequirementCandidate, verifyRequirementCandidate, transitionRequirementDuty } from "../requirement/lifecycle.service";
 import {
   assignRequirementWorker,
   buildAssignmentPool,
@@ -52,86 +54,21 @@ export class MiniAdminError extends Error {
 
 const sha256 = (token: string) => createHash("sha256").update(token).digest("hex");
 
-const invitationConfig = () => {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM_EMAIL;
-  const frontendUrl = process.env.FRONTEND_URL;
-  if (!apiKey || !from || !frontendUrl) {
-    throw new MiniAdminError(
-      "Invitations are unavailable because email is not configured. Contact an administrator.",
-      503
-    );
-  }
-  let invitationUrl: URL;
-  try {
-    invitationUrl = new URL("/mini-admin/accept-invitation", frontendUrl);
-  } catch {
-    throw new MiniAdminError("The invitation service is not configured correctly.", 503);
-  }
-  if (invitationUrl.protocol !== "https:" && invitationUrl.protocol !== "http:") {
-    throw new MiniAdminError("The invitation service is not configured correctly.", 503);
-  }
-  return { apiKey, from, invitationUrl };
-};
-
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[character]!));
-
-type ResendClient = {
-  emails: {
-    send: (message: { from: string; to: string; subject: string; text: string; html: string }) =>
-      Promise<{ error?: unknown | null }>;
-  };
-};
-
-const Resend = (require("resend") as { Resend: new (apiKey: string) => ResendClient }).Resend;
-
-const safeResendError = (error: unknown, invitationToken: string) => {
-  let message = "Unknown Resend error.";
-  let statusCode: number | undefined;
-
-  if (error instanceof Error) {
-    message = error.message;
-  } else if (typeof error === "string") {
-    message = error;
-  } else if (typeof error === "object" && error !== null) {
-    if ("message" in error && typeof error.message === "string") message = error.message;
-    if ("statusCode" in error && typeof error.statusCode === "number") statusCode = error.statusCode;
-  }
-
-  if (invitationToken) message = message.split(invitationToken).join("[INVITATION TOKEN REDACTED]");
-  message = message
-    .replace(/Bearer\s+[^\s,;"']+/gi, "Bearer [REDACTED]")
-    .replace(/re_[A-Za-z0-9_-]+/g, "[API KEY REDACTED]")
-    .replace(/([?&]token=)[^&\s"'<>]+/gi, "$1[REDACTED]")
-    .replace(/\b[a-f0-9]{64}\b/gi, "[TOKEN REDACTED]")
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[EMAIL REDACTED]")
-    .slice(0, 500);
-
-  return { ...(statusCode === undefined ? {} : { statusCode }), message };
-};
-
 export const sendMiniAdminInvitation = async (email: string, name: string, token: string) => {
-  const { apiKey, from, invitationUrl } = invitationConfig();
-  invitationUrl.searchParams.set("token", token);
-  const url = invitationUrl.toString();
-  const resend = new Resend(apiKey);
-  let error: unknown;
+  let url: string;
   try {
-    ({ error } = await resend.emails.send({
-      from,
+    url = buildInvitationUrl("/mini-admin/accept-invitation", token);
+    await sendInvitationEmail({
       to: email,
+      name,
+      token,
+      url,
       subject: "Set up your NearPassway Mini Admin account",
-      text: `Hello ${name},\n\nA Main Admin invited you to NearPassway as a Mini Admin. Set your password within 24 hours using this secure, single-use link:\n${url}\n\nIf you were not expecting this invitation, you can ignore this email.`,
-      html: `<p>Hello ${escapeHtml(name)},</p><p>A Main Admin invited you to NearPassway as a Mini Admin.</p><p><a href="${escapeHtml(url)}">Set your password</a></p><p>This secure, single-use link expires in 24 hours. If you were not expecting this invitation, you can ignore this email.</p>`,
-    }));
-  } catch (sendError) {
-    console.error("Mini Admin invitation Resend request failed:", safeResendError(sendError, token));
-    throw new Error("Email provider rejected the invitation");
-  }
-  if (error) {
-    console.error("Mini Admin invitation Resend request failed:", safeResendError(error, token));
+      senderDescription: "A Main Admin invited you to NearPassway as a Mini Admin. Set your password using this link:",
+      actionLabel: "Set your password",
+      expiryDescription: "expires in 24 hours",
+    });
+  } catch {
     throw new Error("Email provider rejected the invitation");
   }
 };
@@ -862,6 +799,7 @@ export const reassignMiniAdminBooking = async (userId: string, bookingId: string
 
 const miniAdminRequirementSelect = {
   id: true,
+  businessModel: true,
   city: true,
   state: true,
   joiningDate: true,
@@ -903,6 +841,17 @@ export const getMiniAdminRequirement = async (userId: string, requirementId: str
           offeredAt: true,
           acceptedAt: true,
           assignedAt: true,
+          notifiedAt: true,
+          interestedAt: true,
+          availabilityConfirmedAt: true,
+          shortlistedAt: true,
+          customerAcceptedAt: true,
+          finalConfirmedAt: true,
+          joinedAt: true,
+          startedAt: true,
+          completedAt: true,
+          rejectedAt: true,
+          expiredAt: true,
           workerProfile: { select: { ...miniAdminRequirementWorkerSelect } },
           replacementRequestsCurrent: {
             select: {
@@ -926,8 +875,31 @@ export const getMiniAdminRequirement = async (userId: string, requirementId: str
     },
   });
   if (!requirement) throw new MiniAdminError("Requirement not found in your active territories.", 404);
+  const activity = await prisma.activityLog.findMany({
+    where: { entityType: "REQUIREMENT", entityId: requirementId },
+    select: {
+      id: true,
+      actorId: true,
+      actorRole: true,
+      action: true,
+      reason: true,
+      previousStatus: true,
+      newStatus: true,
+      nextFollowUpAt: true,
+      createdAt: true,
+      metadata: true,
+      actor: { select: { id: true, name: true } },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  const visibleWorkerIds = new Set(requirement.candidates.map((candidate) => candidate.workerProfileId));
   return {
     ...requirement,
+    activity: activity.filter((event) => {
+      if (!event.metadata || typeof event.metadata !== "object" || Array.isArray(event.metadata)) return true;
+      const workerProfileId = (event.metadata as Record<string, unknown>).workerProfileId;
+      return typeof workerProfileId !== "string" || visibleWorkerIds.has(workerProfileId);
+    }).map(({ metadata: _metadata, ...event }) => event),
     candidates: requirement.candidates.map((candidate) => {
       const worker = candidate.workerProfile;
       const profileLocationAllowed = territories.some(({ city, state }) => city === worker.city && state === worker.state);
@@ -970,13 +942,55 @@ const mapRequirementOperationError = (error: unknown): never => {
   throw error;
 };
 
-const getMiniAdminRequirementScope = async (userId: string) => {
+export const getMiniAdminRequirementScope = async (userId: string) => {
   const territories = await getAssignedActiveTerritories(userId);
   return {
     requirementScope: requirementTerritoryWhere(territories),
     workerScope: workerTerritoryWhere(territories),
     actorId: userId,
   };
+};
+
+export const verifyMiniAdminRequirementCandidate = async (
+  userId: string,
+  requirementId: string,
+  candidateId: string,
+) => {
+  const scope = await getMiniAdminRequirementScope(userId);
+  try {
+    return await verifyRequirementCandidate(userId, requirementId, candidateId, scope);
+  } catch (error) {
+    mapRequirementOperationError(error);
+  }
+};
+
+export const designateMiniAdminRequirementCandidate = async (
+  userId: string,
+  requirementId: string,
+  candidateId: string,
+  designation: "PRIMARY" | "BACKUP",
+) => {
+  const scope = await getMiniAdminRequirementScope(userId);
+  try {
+    return await designateRequirementCandidate(userId, requirementId, candidateId, designation, scope);
+  } catch (error) {
+    mapRequirementOperationError(error);
+  }
+};
+
+export const transitionMiniAdminRequirementDuty = async (
+  userId: string,
+  requirementId: string,
+  candidateId: string,
+  targetStatus: "JOINED" | "ACTIVE_DUTY" | "COMPLETED",
+  input: { reason?: string; nextFollowUpAt?: string },
+) => {
+  const scope = await getMiniAdminRequirementScope(userId);
+  try {
+    return await transitionRequirementDuty(userId, requirementId, candidateId, targetStatus, input, scope);
+  } catch (error) {
+    mapRequirementOperationError(error);
+  }
 };
 
 export const generateMiniAdminRequirementMatches = async (userId: string, requirementId: string) => {

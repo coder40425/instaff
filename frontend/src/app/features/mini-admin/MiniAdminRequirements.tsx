@@ -18,7 +18,7 @@ export default function MiniAdminRequirements() {
         {requirements.data?.map((requirement) => (
           <Card key={requirement.id}>
             <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-              <div className="min-w-0"><CardTitle className="truncate text-lg">{requirement.subCategory.name}</CardTitle><p className="mt-1 text-sm text-neutral-500">{requirement.category.name}</p></div>
+              <div className="min-w-0"><CardTitle className="truncate text-lg">{requirement.subCategory.name}</CardTitle><div className="mt-1 flex flex-wrap items-center gap-2"><p className="text-sm text-neutral-500">{requirement.category.name}</p><Badge variant="outline">{requirement.businessModel === 'BULK_MANPOWER' ? 'Bulk Manpower' : requirement.businessModel === 'LIVE_IN_24_HOURS' ? 'Live-in 24 Hours' : requirement.businessModel === 'GIG_WORK' ? 'Gig Work' : 'Regular Employment'}</Badge></div></div>
               <Badge variant="outline">{requirement.status.replace(/_/g, ' ')}</Badge>
             </CardHeader>
             <CardContent className="space-y-3">

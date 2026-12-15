@@ -18,6 +18,10 @@ deleteWorkerLocation,
   acceptWorkerRequirementOffer,
   rejectWorkerRequirementOffer,
 } from "./worker.service";
+import {
+  confirmWorkerRequirementCandidate,
+  updateWorkerRequirementProgress,
+} from "../requirement/lifecycle.service";
 
 import {
   workerProfileSchema,
@@ -283,5 +287,40 @@ export const rejectWorkerRequirementOfferHandler = async (
     res.json({ success: true, data: candidate });
   } catch (error: any) {
     res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const updateWorkerRequirementProgressHandler = async (
+  req: AuthRequest,
+  res: Response,
+) => {
+  try {
+    const action = String(req.params.action) as "INTERESTED" | "AVAILABILITY_CONFIRMED";
+    if (action !== "INTERESTED" && action !== "AVAILABILITY_CONFIRMED") {
+      return res.status(400).json({ success: false, message: "Invalid requirement response." });
+    }
+    const candidate = await updateWorkerRequirementProgress(
+      req.user!.userId,
+      String(req.params.candidateId),
+      action,
+    );
+    return res.json({ success: true, data: candidate });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+export const confirmWorkerRequirementCandidateHandler = async (
+  req: AuthRequest,
+  res: Response,
+) => {
+  try {
+    const candidate = await confirmWorkerRequirementCandidate(
+      req.user!.userId,
+      String(req.params.candidateId),
+    );
+    return res.json({ success: true, data: candidate });
+  } catch (error: any) {
+    return res.status(400).json({ success: false, message: error.message });
   }
 };

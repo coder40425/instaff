@@ -10,6 +10,7 @@ import type {
   CreateRequirementInput,
   UpdateRequirementInput,
 } from "./requirement.validation";
+import { recordRequirementActivity } from "../audit/activity-log.service";
 
 const REGULAR_EMPLOYMENT_TYPES = new Set([
   "PERMANENT",
@@ -24,6 +25,29 @@ const BULK_EMPLOYMENT_TYPES = new Set([
   "CONTRACT",
   "TEMPORARY",
 ]);
+
+const CUSTOMER_VISIBLE_CANDIDATE_STATUSES = new Set([
+  "PRIMARY",
+  "BACKUP",
+  "CUSTOMER_ACCEPTED",
+  "FINAL_CONFIRMED",
+  "ASSIGNED",
+  "JOINED",
+  "ACTIVE_DUTY",
+  "COMPLETED",
+]);
+
+const filterCustomerRequirementCandidates = <T extends { candidates: Array<{ status: string }>; replacementRequests?: unknown[] }>(requirement: T) => {
+  const replacementRequests = requirement.replacementRequests?.map((request) => {
+    const { reason: _reason, requestedBy: _requestedBy, ...customerSafeRequest } = request as Record<string, unknown>;
+    return customerSafeRequest;
+  });
+  return {
+    ...requirement,
+    candidates: requirement.candidates.filter((candidate) => CUSTOMER_VISIBLE_CANDIDATE_STATUSES.has(candidate.status)),
+    ...(replacementRequests ? { replacementRequests } : {}),
+  };
+};
 
 const assertBulkRequirement = (requirement: {
   requiredWorkerCount: number;
@@ -75,6 +99,15 @@ const requirementInclude = {
       offeredAt: true,
       acceptedAt: true,
       assignedAt: true,
+      notifiedAt: true,
+      interestedAt: true,
+      availabilityConfirmedAt: true,
+      shortlistedAt: true,
+      customerAcceptedAt: true,
+      finalConfirmedAt: true,
+      joinedAt: true,
+      startedAt: true,
+      completedAt: true,
       createdAt: true,
       updatedAt: true,
 
@@ -119,7 +152,8 @@ const requirementInclude = {
 
 const validatePreferredWorker = async (
   preferredWorkerProfileId: string,
-  subCategoryId: string
+  subCategoryId: string,
+  partnerId?: string | null
 ) => {
   const worker = await prisma.workerProfile.findUnique({
     where: {
@@ -141,6 +175,10 @@ const validatePreferredWorker = async (
 
   if (worker.isSuspended) {
     throw new Error("Preferred worker is suspended");
+  }
+
+  if (partnerId && worker.partnerId !== partnerId) {
+    throw new Error("Partner requirements can only select workers in the Partner's workforce");
   }
 
   const hasSkill = worker.skills.some(
@@ -186,7 +224,15 @@ export const createRequirement = async (
       preferredWorkerProfileId: data.preferredWorkerProfileId,
     });
   } else {
-    throw new Error("Gig Work bookings must use the Booking workflow");
+    if (data.requiredWorkerCount !== undefined && data.requiredWorkerCount !== 1) {
+      throw new Error(`${businessModel === "GIG_WORK" ? "Gig Work" : "Live-in 24 Hours"} requirements must request one worker`);
+    }
+    if (data.assignmentMode === "BULK_WORKFORCE") {
+      throw new Error("This requirement model cannot use bulk assignment");
+    }
+    if (businessModel === "LIVE_IN_24_HOURS" && data.shiftTiming && data.shiftTiming !== "LIVE_IN_24_HOURS") {
+      throw new Error("Live-in 24 Hours requirements must use the 24-hour shift");
+    }
   }
 
   const actor = await getRequirementActor(userId);
@@ -231,11 +277,13 @@ export const createRequirement = async (
   if (data.preferredWorkerProfileId) {
     await validatePreferredWorker(
       data.preferredWorkerProfileId,
-      data.subCategoryId
+      data.subCategoryId,
+      actor.partnerId
     );
   }
 
-  return prisma.requirement.create({
+  return prisma.$transaction(async (tx) => {
+    const requirement = await tx.requirement.create({
     data: {
       businessModel,
       createdById: userId,
@@ -247,7 +295,7 @@ export const createRequirement = async (
       state: data.state,
       address: data.address,
 
-      shiftTiming: data.shiftTiming,
+      shiftTiming: businessModel === "LIVE_IN_24_HOURS" ? "LIVE_IN_24_HOURS" : data.shiftTiming,
       salaryBudget: data.salaryBudget,
       minExperience: data.minExperience ?? 0,
 
@@ -280,6 +328,15 @@ export const createRequirement = async (
       category: true,
       subCategory: true,
     },
+    });
+    await recordRequirementActivity(tx, {
+      actorId: userId,
+      actorRole: actor.role,
+      action: "REQUIREMENT_CREATED",
+      requirementId: requirement.id,
+      newStatus: requirement.status,
+    });
+    return requirement;
   });
 };
 
@@ -292,7 +349,7 @@ export const getMyRequirements = async (
 ) => {
   await getRequirementActor(userId);
 
-  return prisma.requirement.findMany({
+  const requirements = await prisma.requirement.findMany({
     where: {
       createdById: userId,
     },
@@ -303,6 +360,17 @@ export const getMyRequirements = async (
       createdAt: "desc",
     },
   });
+  const logs = await prisma.activityLog.findMany({
+    where: { entityType: "REQUIREMENT", entityId: { in: requirements.map(({ id }) => id) } },
+    select: { id: true, entityId: true, action: true, previousStatus: true, newStatus: true, actorRole: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const activityByRequirement = new Map<string, typeof logs>();
+  for (const log of logs) activityByRequirement.set(log.entityId, [...(activityByRequirement.get(log.entityId) ?? []), log]);
+  return requirements.map((requirement) => filterCustomerRequirementCandidates({
+    ...requirement,
+    activity: (activityByRequirement.get(requirement.id) ?? []).map(({ entityId: _entityId, ...activity }) => activity),
+  }));
 };
 
 /* ────────────────────────────────────────────────────────────────────────── */
@@ -327,8 +395,13 @@ export const getRequirementById = async (
   }
 
   await assertRequirementOwner(userId, requirement);
+  const activity = await prisma.activityLog.findMany({
+    where: { entityType: "REQUIREMENT", entityId: requirementId },
+    select: { id: true, action: true, previousStatus: true, newStatus: true, actorRole: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
 
-  return requirement;
+  return filterCustomerRequirementCandidates({ ...requirement, activity });
 };
 
 /* ────────────────────────────────────────────────────────────────────────── */
@@ -403,6 +476,12 @@ export const updateRequirement = async (
         ? data.preferredWorkerProfileId
         : requirement.preferredWorkerProfileId,
     });
+  } else {
+    if (requiredWorkerCount !== 1) throw new Error("Gig Work and Live-in 24 Hours requirements must request one worker");
+    if (assignmentMode === "BULK_WORKFORCE") throw new Error("This requirement model cannot use bulk assignment");
+    if (requirement.businessModel === "LIVE_IN_24_HOURS" && data.shiftTiming && data.shiftTiming !== "LIVE_IN_24_HOURS") {
+      throw new Error("Live-in 24 Hours requirements must use the 24-hour shift");
+    }
   }
 
   const preferredWorkerProfileId =
@@ -463,7 +542,8 @@ export const updateRequirement = async (
   if (preferredWorkerProfileId) {
     await validatePreferredWorker(
       preferredWorkerProfileId,
-      subCategoryId
+      subCategoryId,
+      actor?.partnerId
     );
   }
 
@@ -574,7 +654,7 @@ export const openRequirement = async (
     throw new Error("Requirement not found");
   }
 
-  await assertRequirementOwner(userId, requirement);
+  const actor = await assertRequirementOwner(userId, requirement);
 
   if (requirement.status !== "DRAFT") {
     throw new Error(
@@ -598,7 +678,8 @@ export const openRequirement = async (
 
     await validatePreferredWorker(
       requirement.preferredWorkerProfileId,
-      requirement.subCategoryId
+      requirement.subCategoryId,
+      actor?.partnerId
     );
   }
 
@@ -611,6 +692,17 @@ export const openRequirement = async (
     throw new Error("Only draft requirements can be opened");
   }
 
+  if (actor) {
+    await prisma.$transaction((tx) => recordRequirementActivity(tx, {
+      actorId: userId,
+      actorRole: actor.role,
+      action: "REQUIREMENT_OPENED",
+      requirementId,
+      previousStatus: "DRAFT",
+      newStatus: "OPEN",
+    }));
+  }
+
   // Generate initial matching candidates.
   await generateRequirementMatches(
   requirementId,
@@ -618,13 +710,14 @@ export const openRequirement = async (
 );
 
   // Return complete requirement + candidates.
-  return prisma.requirement.findUnique({
+  const openedRequirement = await prisma.requirement.findUnique({
     where: {
       id: requirementId,
     },
 
     include: requirementInclude,
   });
+  return openedRequirement ? filterCustomerRequirementCandidates(openedRequirement) : null;
 };
 
 /* ────────────────────────────────────────────────────────────────────────── */
@@ -646,7 +739,7 @@ export const cancelRequirement = async (
     throw new Error("Requirement not found");
   }
 
-  await assertRequirementOwner(userId, requirement);
+  const actor = await assertRequirementOwner(userId, requirement);
 
   if (
     requirement.status === "FILLED" ||
@@ -662,7 +755,7 @@ export const cancelRequirement = async (
     const cancelled = await tx.requirement.updateMany({
       where: {
         id: requirementId,
-        status: { in: ["DRAFT", "OPEN", "MATCHING", "EXPIRED"] },
+        status: { in: ["DRAFT", "OPEN", "MATCHING", "CUSTOMER_REVIEW", "EXPIRED"] },
       },
       data: { status: "CANCELLED", cancelledAt: new Date() },
     });
@@ -670,8 +763,19 @@ export const cancelRequirement = async (
       throw new Error("Requirement can no longer be cancelled");
     }
 
+    const activeAssignment = await tx.requirementCandidate.findFirst({
+      where: { requirementId, status: { in: ["ASSIGNED", "JOINED", "ACTIVE_DUTY"] } },
+      select: { id: true },
+    });
+    if (activeAssignment) {
+      throw new Error("A requirement with confirmed assignments cannot be cancelled; complete or replace its workers first");
+    }
+
     await tx.requirementCandidate.updateMany({
-      where: { requirementId, status: "OFFERED" },
+      where: {
+        requirementId,
+        status: { in: ["RECOMMENDED", "INTERESTED", "AVAILABILITY_CONFIRMED", "SHORTLISTED", "PRIMARY", "BACKUP", "CUSTOMER_ACCEPTED", "FINAL_CONFIRMED", "OFFERED"] },
+      },
       data: { status: "EXPIRED", expiredAt: new Date() },
     });
 
@@ -692,6 +796,17 @@ export const cancelRequirement = async (
     );
     for (const workerId of workerIds) {
       await releaseWorkerAvailabilityIfIdle(tx, workerId);
+    }
+
+    if (actor) {
+      await recordRequirementActivity(tx, {
+        actorId: userId,
+        actorRole: actor.role,
+        action: "REQUIREMENT_CANCELLED",
+        requirementId,
+        previousStatus: requirement.status,
+        newStatus: "CANCELLED",
+      });
     }
 
     return tx.requirement.findUnique({

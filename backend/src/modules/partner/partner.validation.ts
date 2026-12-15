@@ -82,3 +82,19 @@ export type PartnerProfileUpdate = z.infer<typeof partnerProfileUpdateSchema>;
 export const verificationRejectionSchema = z.object({
   reason: z.string().trim().min(1).max(1000),
 }).strict();
+
+export const partnerWorkerInvitationSchema = z.object({
+  phone: z.string().trim().min(10).max(20)
+    .transform((value) => value.replace(/[ () .-]/g, ""))
+    .refine((value) => /^\+?[0-9]{10,15}$/.test(value), "Enter a valid phone number"),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+}).strict();
+
+export const partnerWorkerInvitationTokenSchema = z.object({
+  token: z.string().regex(/^[a-f0-9]{64}$/i),
+}).strict();
+
+export const acceptPartnerWorkerInvitationSchema = partnerWorkerInvitationTokenSchema.extend({
+  name: z.string().trim().min(2).max(100),
+  password: z.string().min(8).max(72),
+}).strict();

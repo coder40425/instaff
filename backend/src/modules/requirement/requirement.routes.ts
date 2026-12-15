@@ -10,6 +10,7 @@ import {
   openRequirementHandler,
   cancelRequirementHandler,
   updateRequirementHandler,
+  acceptRequirementCandidateHandler,
 } from "./requirement.controller";
 
 const router = express.Router();
@@ -47,5 +48,9 @@ router.patch(
 router.patch(
   "/:id/cancel",
   cancelRequirementHandler
+);
+router.post(
+  "/:id/candidates/:candidateId/accept",
+  acceptRequirementCandidateHandler
 );
 export default router;

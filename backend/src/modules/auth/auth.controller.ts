@@ -8,6 +8,14 @@ import {
   getMiniAdminInvitationPreview,
   MiniAdminError,
 } from "../mini-admin/mini-admin.service";
+import {
+  acceptPartnerWorkerInvitationSchema,
+  partnerWorkerInvitationTokenSchema,
+} from "../partner/partner.validation";
+import {
+  acceptPartnerWorkerInvitation,
+  previewPartnerWorkerInvitation,
+} from "../partner/partner-invitation.service";
 
 const invitationError = (res: Response, error: unknown) => {
   const typed = error as { issues?: { message: string }[] };
@@ -55,6 +63,32 @@ export const acceptMiniAdminInvitationHandler = async (req: Request, res: Respon
     return res.json({ success: true, message: "Password set successfully.", data });
   } catch (error) {
     return invitationError(res, error);
+  }
+};
+
+export const validatePartnerWorkerInvitation = async (req: Request, res: Response) => {
+  try {
+    const { token } = partnerWorkerInvitationTokenSchema.parse(req.body);
+    const data = await previewPartnerWorkerInvitation(token);
+    return res.json({ success: true, data });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      message: error.issues?.[0]?.message || error.message || "This invitation is invalid, expired, or already used.",
+    });
+  }
+};
+
+export const acceptPartnerWorkerInvitationHandler = async (req: Request, res: Response) => {
+  try {
+    const input = acceptPartnerWorkerInvitationSchema.parse(req.body);
+    const data = await acceptPartnerWorkerInvitation(input);
+    return res.status(201).json({ success: true, message: "Worker account created successfully.", data });
+  } catch (error: any) {
+    return res.status(400).json({
+      success: false,
+      message: error.issues?.[0]?.message || error.message || "Unable to accept invitation.",
+    });
   }
 };
 

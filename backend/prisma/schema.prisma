@@ -99,34 +99,34 @@ model CustomerProfile {
 }
 
 model WorkerProfile {
-  id                     String                 @id @default(cuid())
-  userId                 String                 @unique
-  aadhaarNumber          String                 @unique
+  id                     String                       @id @default(cuid())
+  userId                 String                       @unique
+  aadhaarNumber          String                       @unique
   experience             Int
   expectedSalary         Float
   employmentTypes        EmploymentType[]
   workMode               WorkMode?
   workGeography          WorkGeography?
   preferredCountries     String[]
-  isAvailable            Boolean                @default(true)
+  isAvailable            Boolean                      @default(true)
   city                   String?
-  createdAt              DateTime               @default(now())
+  createdAt              DateTime                     @default(now())
   gender                 Gender?
-  isSuspended            Boolean                @default(false)
-  isVerified             Boolean                @default(false)
+  isSuspended            Boolean                      @default(false)
+  isVerified             Boolean                      @default(false)
   latitude               Float?
   longitude              Float?
-  rating                 Float                  @default(0)
+  rating                 Float                        @default(0)
   rejectionReason        String?
   state                  String?
   suspensionReason       String?
-  totalReviews           Int                    @default(0)
-  updatedAt              DateTime               @default(now()) @updatedAt
+  totalReviews           Int                          @default(0)
+  updatedAt              DateTime                     @default(now()) @updatedAt
   verifiedAt             DateTime?
   verifiedBy             String?
   aboutYourself          String?
   availableTimings       String?
-  canRelocate            Boolean                @default(false)
+  canRelocate            Boolean                      @default(false)
   certifications         String?
   dateOfBirth            DateTime?
   education              EducationLevel?
@@ -141,15 +141,16 @@ model WorkerProfile {
   previousCompanies      String?
   profilePhotoUrl        String?
   weight                 Float?
-  user                   User                   @relation(fields: [userId], references: [id])
+  user                   User                         @relation(fields: [userId], references: [id])
   skills                 WorkerSkill[]
   wallet                 WorkerWallet?
   requirementCandidates  RequirementCandidate[]
   locations              WorkerLocation[]
-  preferredRequirements  Requirement[]          @relation("PreferredRequirementWorker")
+  preferredRequirements  Requirement[]                @relation("PreferredRequirementWorker")
   partnerId              String?
-  partner                PartnerProfile?        @relation("WorkerPartner", fields: [partnerId], references: [id])
-  employmentPreferences WorkerEmploymentPreference[]
+  partner                PartnerProfile?              @relation("WorkerPartner", fields: [partnerId], references: [id])
+  employmentPreferences  WorkerEmploymentPreference[]
+  partnerInvitation      PartnerWorkerInvitation?
 
   @@index([partnerId])
 }
@@ -224,6 +225,7 @@ model PartnerProfile {
   commissions             PartnerCommission[]
   documents               PartnerDocument[]
   verificationSubmissions PartnerVerificationSubmission[]
+  workerInvitations       PartnerWorkerInvitation[]
 }
 
 model PartnerDocument {
@@ -483,8 +485,11 @@ model ActivityLog {
   entityType String
   entityId   String
 
-  reason   String?
-  metadata Json?
+  reason         String?
+  metadata       Json?
+  previousStatus String?
+  newStatus      String?
+  nextFollowUpAt DateTime?
 
   createdAt DateTime @default(now())
 
@@ -521,7 +526,7 @@ model WorkerEmploymentPreference {
   expectedMonthlySalary Float?
   joiningDate           DateTime?
 
-  workerProfile WorkerProfile @relation(fields: [workerProfileId],references: [id],onDelete: Cascade)
+  workerProfile WorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
 
   regularRates RegularEmploymentRate[]
   gigRates     GigWorkRate[]
@@ -540,11 +545,11 @@ model RegularEmploymentRate {
   id           String @id @default(cuid())
   preferenceId String
 
-  dutyHours    Float
+  dutyHours     Float
   monthlySalary Float
-  rateType     RateNegotiability @default(FIXED)
+  rateType      RateNegotiability @default(FIXED)
 
-  preference WorkerEmploymentPreference @relation(fields: [preferenceId], references: [id],onDelete: Cascade)
+  preference WorkerEmploymentPreference @relation(fields: [preferenceId], references: [id], onDelete: Cascade)
 
   @@index([preferenceId])
 }
@@ -558,9 +563,31 @@ model GigWorkRate {
   rateUnit     String
   durationNote String?
 
-  preference WorkerEmploymentPreference @relation( fields: [preferenceId],references: [id], onDelete: Cascade)
+  preference WorkerEmploymentPreference @relation(fields: [preferenceId], references: [id], onDelete: Cascade)
 
   @@index([preferenceId])
+}
+
+model PartnerWorkerInvitation {
+  id                      String    @id @default(cuid())
+  partnerProfileId        String
+  invitedPhone            String
+  invitedEmail            String?
+  tokenHash               String    @unique
+  expiresAt               DateTime
+  acceptedAt              DateTime?
+  revokedAt               DateTime?
+  acceptedWorkerProfileId String?   @unique
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  partnerProfile PartnerProfile @relation(fields: [partnerProfileId], references: [id], onDelete: Cascade)
+
+  acceptedWorkerProfile WorkerProfile? @relation(fields: [acceptedWorkerProfileId], references: [id])
+
+  @@index([partnerProfileId])
+  @@index([invitedPhone])
+  @@index([expiresAt])
 }
 
 enum Role {
@@ -582,6 +609,7 @@ enum BusinessModel {
   REGULAR_EMPLOYMENT
   GIG_WORK
   BULK_MANPOWER
+  LIVE_IN_24_HOURS
 }
 
 enum ServiceFormat {
@@ -686,6 +714,8 @@ enum RequirementStatus {
   CANCELLED
   EXPIRED
   COMPLETED
+  CUSTOMER_REVIEW
+  IN_PROGRESS
 }
 
 enum AssignmentMode {
@@ -696,11 +726,18 @@ enum AssignmentMode {
 
 enum RequirementCandidateStatus {
   RECOMMENDED
+  INTERESTED
+  AVAILABILITY_CONFIRMED
   SHORTLISTED
   PRIMARY
   BACKUP
+  CUSTOMER_ACCEPTED
   OFFERED
+  FINAL_CONFIRMED
   ASSIGNED
+  JOINED
+  ACTIVE_DUTY
+  COMPLETED
   REJECTED
   EXPIRED
 }
@@ -844,7 +881,13 @@ model RequirementCandidate {
   rejectedAt    DateTime?
   expiredAt     DateTime?
 
-  partnerId String?
+  partnerId               String?
+  availabilityConfirmedAt DateTime?
+  customerAcceptedAt      DateTime?
+  finalConfirmedAt        DateTime?
+  joinedAt                DateTime?
+  startedAt               DateTime?
+  completedAt             DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

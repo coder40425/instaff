@@ -4,8 +4,6 @@ import { authMiddleware } from "../../middleware/authMiddleware";
 import { authorizeRoles } from "../../middleware/roleMiddleware";
 
 import {
-  generateMatchesHandler,
-  buildAssignmentPoolHandler,
   assignRequirementWorkerHandler,
   requestAssignmentReplacementHandler,
   cancelAssignmentReplacementHandler,
@@ -21,16 +19,6 @@ router.use(
     "PARTNER",
     "ADMIN"
   )
-);
-
-router.post(
-  "/requirements/:id/match",
-  generateMatchesHandler
-);
-
-router.post(
-  "/requirements/:id/assignment-pool",
-  buildAssignmentPoolHandler
 );
 
 router.post(

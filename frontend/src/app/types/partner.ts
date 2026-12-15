@@ -97,6 +97,29 @@ export interface PartnerAssociatedWorker extends PublicWorkerProfile {
   operationalStatus: PartnerWorkerOperationalStatus | null;
 }
 
+export type PartnerWorkerInvitationStatus = 'PENDING' | 'EXPIRED' | 'REVOKED' | 'ACCEPTED';
+
+export interface PartnerWorkerInvitation {
+  id: string;
+  invitedPhone: string;
+  invitedEmail: string | null;
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  acceptedWorkerProfile: { user: { name: string } } | null;
+  status: PartnerWorkerInvitationStatus;
+}
+
+export interface CreatedPartnerWorkerInvitation {
+  id: string;
+  status: 'PENDING';
+  invitationUrl: string;
+  expiresAt: string;
+  emailSent: boolean;
+  emailError?: string;
+}
+
 export interface PartnerDashboardSummary {
   workforce: {
     total: number;
