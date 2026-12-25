@@ -4,7 +4,13 @@ export interface WorkerProfileCompletenessSource {
   experience?: number | null;
   expectedSalary?: number | null;
   employmentTypes?: unknown[] | null;
-  employmentPreferences?: unknown[] | null;
+  employmentPreferences?: Array<{
+    type?: string;
+    regularRates?: unknown[] | null;
+    gigRates?: unknown[] | null;
+    expectedMonthlySalary?: number | null;
+    details?: { expectedSalary?: number | null } | null;
+  }> | null;
   workGeography?: string | null;
   preferredCountries?: string[] | null;
 }
@@ -29,11 +35,21 @@ export const getMissingWorkerProfileFields = (
   if (profile.experience == null || !Number.isFinite(profile.experience)) {
     missing.push('experience');
   }
-  if (
-    profile.expectedSalary == null ||
-    !Number.isFinite(profile.expectedSalary) ||
-    profile.expectedSalary <= 0
-  ) {
+  const preferences = profile.employmentPreferences ?? [];
+  const hasModelSpecificCompensation = preferences.some((preference) => {
+    if (preference.type === 'REGULAR_EMPLOYMENT') {
+      return !!preference.regularRates?.length &&
+        (preference.details?.expectedSalary != null || (profile.expectedSalary != null && profile.expectedSalary >= 0));
+    }
+    if (preference.type === 'GIG_WORK') return !!preference.gigRates?.length;
+    if (preference.type === 'LIVE_IN') {
+      return preference.expectedMonthlySalary != null || preference.details?.expectedSalary != null;
+    }
+    return false;
+  });
+  const hasLegacyCompensation = profile.expectedSalary != null &&
+    Number.isFinite(profile.expectedSalary) && profile.expectedSalary > 0;
+  if (!hasModelSpecificCompensation && !hasLegacyCompensation) {
     missing.push('expected salary');
   }
   if (!profile.employmentTypes?.length && !profile.employmentPreferences?.length) {

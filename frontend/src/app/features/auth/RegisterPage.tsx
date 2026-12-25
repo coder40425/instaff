@@ -48,7 +48,7 @@ export default function RegisterPage() {
       if (response.user.role === 'CUSTOMER') {
         navigate('/customer');
       } else if (response.user.role === 'WORKER') {
-        navigate('/worker');
+        navigate('/worker/profile');
       } else if (response.user.role === 'PARTNER') {
         navigate('/partner');
       } else {

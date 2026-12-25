@@ -23,11 +23,16 @@ type RequirementForMatching = {
   city: string;
   state: string | null;
   businessModel?: "REGULAR_EMPLOYMENT" | "GIG_WORK" | "BULK_MANPOWER" | "LIVE_IN_24_HOURS";
-  source: "NEARPASSWAY_CUSTOMER" | "PARTNER_CLIENT";
+  source: "NEARPASSWAY_CUSTOMER" | "PARTNER_CLIENT" | "MINI_ADMIN";
   createdById: string;
   shiftTiming?: string | null;
   salaryBudget: number | null;
+  minBudget?: number | null;
+  maxBudget?: number | null;
   minExperience: number;
+  preferredWorkerGender?: string | null;
+  minWorkerAge?: number | null;
+  maxWorkerAge?: number | null;
   employmentTypes: string[];
   workMode: string | null;
   workGeography: string | null;
@@ -39,6 +44,7 @@ type RequirementForMatching = {
     | "BULK_WORKFORCE";
 
   preferredWorkerProfileId: string | null;
+  details?: unknown;
 };
 
 type MatchResult = {
@@ -71,10 +77,13 @@ const workerInclude = {
     select: {
       type: true,
       priority: true,
+      selectedOptions: true,
       employmentTypes: true,
       shiftPreferences: true,
       expectedMonthlySalary: true,
       regularRates: { select: { dutyHours: true, monthlySalary: true } },
+      gigRates: { select: { serviceType: true, rate: true, rateUnit: true } },
+      details: true,
     },
   },
 } as const;
@@ -116,6 +125,14 @@ export const findMatchingWorkers = async (
       experience: {
         gte: requirement.minExperience,
       },
+      ...(requirement.preferredWorkerGender ? { gender: requirement.preferredWorkerGender as any } : {}),
+      ...((requirement.minWorkerAge !== null && requirement.minWorkerAge !== undefined) ||
+      (requirement.maxWorkerAge !== null && requirement.maxWorkerAge !== undefined)
+        ? { age: {
+            ...(requirement.minWorkerAge !== null && requirement.minWorkerAge !== undefined ? { gte: requirement.minWorkerAge } : {}),
+            ...(requirement.maxWorkerAge !== null && requirement.maxWorkerAge !== undefined ? { lte: requirement.maxWorkerAge } : {}),
+          } }
+        : {}),
 
       skills: {
         some: {
@@ -175,6 +192,9 @@ export const findMatchingWorkers = async (
   );
 
   const requiredPreferenceType = employmentPreferenceTypeForRequirement(requirement);
+  const requirementDetails = requirement.details && typeof requirement.details === "object" && !Array.isArray(requirement.details)
+    ? requirement.details as Record<string, unknown>
+    : {};
   const matchedPreferences = new Map<string, (typeof eligibleWorkers)[number]["employmentPreferences"][number]>();
   const preferencePriorities = new Map<string, number>();
   for (const worker of eligibleWorkers) {
@@ -193,6 +213,9 @@ export const findMatchingWorkers = async (
     const savedPreferences = worker.employmentPreferences ?? [];
     const matchedPreference = matchedPreferences.get(worker.id);
     if (savedPreferences.length > 0 && !matchedPreference) continue;
+    const requiredServiceType = typeof requirementDetails.serviceType === "string" ? requirementDetails.serviceType : null;
+    if (matchedPreference?.type === "GIG_WORK" && requiredServiceType &&
+      !matchedPreference.selectedOptions.includes(requiredServiceType)) continue;
 
     let score = 0;
     const reasons: string[] = [];
@@ -236,13 +259,23 @@ export const findMatchingWorkers = async (
       : matchedPreference?.type === "REGULAR_EMPLOYMENT" && matchedPreference.regularRates.length > 0
         ? Math.min(...matchedPreference.regularRates.map((rate) => rate.monthlySalary))
         : worker.expectedSalary;
-    if (requirement.salaryBudget !== null) {
-      if (preferenceSalary <= requirement.salaryBudget) {
+    const maximumBudget = requirement.maxBudget ?? requirement.salaryBudget;
+    if (maximumBudget !== null && maximumBudget !== undefined) {
+      if (preferenceSalary <= maximumBudget) {
         score += 10;
         reasons.push("Salary budget matched");
       } else {
         score += 3;
         reasons.push("Salary expectation above budget");
+      }
+    }
+    if (requirement.minBudget !== null && requirement.minBudget !== undefined) {
+      if (preferenceSalary >= requirement.minBudget) {
+        score += 3;
+        reasons.push("Minimum budget range matched");
+      } else {
+        score -= 2;
+        reasons.push("Worker expectation is below the minimum budget range");
       }
     }
 
@@ -259,11 +292,10 @@ export const findMatchingWorkers = async (
       reasons.push("Employment type matched");
     }
 
-    if (
-      matchedPreference?.type === "REGULAR_EMPLOYMENT" &&
-      requirement.shiftTiming &&
-      matchedPreference.shiftPreferences?.includes(requirement.shiftTiming)
-    ) {
+    const requiredShifts = Array.isArray(requirementDetails.shiftPreferences)
+      ? requirementDetails.shiftPreferences.filter((value): value is string => typeof value === "string")
+      : requirement.shiftTiming ? [requirement.shiftTiming] : [];
+    if (matchedPreference?.type === "REGULAR_EMPLOYMENT" && requiredShifts.some((shift) => matchedPreference.shiftPreferences?.includes(shift))) {
       score += 5;
       reasons.push("Preferred shift matched");
     }
@@ -280,7 +312,9 @@ export const findMatchingWorkers = async (
     // Work geography
     if (
       requirement.workGeography &&
-      worker.workGeography === requirement.workGeography
+      (requirement.workGeography === "BOTH"
+        ? ["DOMESTIC", "INTERNATIONAL", "BOTH"].includes(worker.workGeography ?? "")
+        : worker.workGeography === requirement.workGeography || worker.workGeography === "BOTH")
     ) {
       score += 5;
       reasons.push("Work geography matched");
@@ -370,6 +404,14 @@ export const getRequirementMatchingExclusionSummary = async (
     where: {
       ...(requirement.source === "PARTNER_CLIENT" ? { partnerId: partnerWorkerScope?.id ?? "__no_partner__" } : {}),
       experience: { gte: requirement.minExperience },
+      ...(requirement.preferredWorkerGender ? { gender: requirement.preferredWorkerGender as any } : {}),
+      ...((requirement.minWorkerAge !== null && requirement.minWorkerAge !== undefined) ||
+      (requirement.maxWorkerAge !== null && requirement.maxWorkerAge !== undefined)
+        ? { age: {
+            ...(requirement.minWorkerAge !== null && requirement.minWorkerAge !== undefined ? { gte: requirement.minWorkerAge } : {}),
+            ...(requirement.maxWorkerAge !== null && requirement.maxWorkerAge !== undefined ? { lte: requirement.maxWorkerAge } : {}),
+          } }
+        : {}),
       skills: { some: { subCategoryId: requirement.subCategoryId } },
       ...(requirement.assignmentMode === "PREFERRED_SINGLE" &&
       requirement.preferredWorkerProfileId

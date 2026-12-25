@@ -510,6 +510,12 @@ export default function RequirementDetailsPage() {
               <div className="flex flex-wrap gap-2 sm:flex-shrink-0">
 
                 {requirement.status === 'DRAFT' && (
+                  <Button size="sm" variant="outline" onClick={() => navigate(`${requirementsPath}/new`, { state: { editRequirement: requirement } })}>
+                    Edit draft
+                  </Button>
+                )}
+
+                {requirement.status === 'DRAFT' && (
                   <Button
                     size="sm"
                     onClick={() => openMutation.mutate()}
@@ -539,6 +545,7 @@ export default function RequirementDetailsPage() {
           </CardHeader>
 
           <CardContent className="space-y-4">
+            <p className="text-xs text-neutral-500">Requirement ID: <span className="font-mono font-medium text-neutral-700 dark:text-neutral-300">{requirement.id}</span></p>
 
             {/* Key facts */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -555,18 +562,23 @@ export default function RequirementDetailsPage() {
                 {requirement.requiredWorkerCount}
               </FactTile>
 
-              <FactTile icon={Wallet} label="Salary Budget">
-                {requirement.salaryBudget != null
-                  ? `₹${requirement.salaryBudget}/month`
-                  : 'Not specified'}
+              <FactTile icon={Wallet} label="Budget">
+                {requirement.minBudget != null || requirement.maxBudget != null
+                  ? `₹${requirement.minBudget ?? 0} – ₹${requirement.maxBudget ?? 'No maximum'}`
+                  : requirement.salaryBudget != null ? `₹${requirement.salaryBudget}` : 'Not specified'}
               </FactTile>
             </div>
 
             {/* Other details */}
             <div className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-neutral-200 pt-4 dark:border-neutral-800 sm:grid-cols-4">
               <RequirementInfo label="Address" className="col-span-2">
-                {requirement.address || 'Not specified'}
+                {[requirement.address, requirement.area, requirement.city, requirement.state, requirement.pinCode].filter(Boolean).join(', ') || 'Not specified'}
               </RequirementInfo>
+
+              <RequirementInfo label="Customer">{requirement.customer?.name ?? 'Account owner'}</RequirementInfo>
+              <RequirementInfo label="Registered mobile">{requirement.customer?.phone ?? 'Not specified'}</RequirementInfo>
+              <RequirementInfo label="WhatsApp">{requirement.customerWhatsAppNumber ?? 'Not specified'}</RequirementInfo>
+              <RequirementInfo label="Customer type">{requirement.customerType ?? 'Not specified'}</RequirementInfo>
 
               <RequirementInfo label="Minimum Experience">
                 {requirement.minExperience} yr
@@ -627,6 +639,34 @@ export default function RequirementDetailsPage() {
                 </RequirementInfo>
               )}
             </div>
+
+            {requirement.details && <div className="border-t border-neutral-200 pt-4 dark:border-neutral-800">
+              <h2 className="mb-3 text-sm font-semibold">Requirement details</h2>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+                {requirement.details.jobRole && <RequirementInfo label="Job role">{requirement.details.jobRole}</RequirementInfo>}
+                {requirement.details.dutyType && <RequirementInfo label="Duty type">{requirement.details.dutyType.replace(/_/g, ' ')}</RequirementInfo>}
+                {requirement.details.workingHours && <RequirementInfo label="Working hours">{requirement.details.workingHours.replace(/_/g, '–')} hours</RequirementInfo>}
+                {requirement.details.shiftPreferences?.length ? <RequirementInfo label="Shift preferences">{requirement.details.shiftPreferences.join(', ')}</RequirementInfo> : null}
+                {requirement.details.requiredSkills?.length ? <RequirementInfo label="Required skills">{requirement.details.requiredSkills.join(', ')}</RequirementInfo> : null}
+                {requirement.details.qualification && <RequirementInfo label="Qualification">{requirement.details.qualification}</RequirementInfo>}
+                {requirement.details.serviceType && <RequirementInfo label="Service type">{requirement.details.serviceType.replace(/_/g, ' ')}</RequirementInfo>}
+                {requirement.details.scheduleEndDate && <RequirementInfo label="Schedule end">{new Date(requirement.details.scheduleEndDate).toLocaleDateString()}</RequirementInfo>}
+                {requirement.details.preferredTimeSlot && <RequirementInfo label="Preferred time">{requirement.details.preferredTimeSlot}</RequirementInfo>}
+                {requirement.details.requiredUnits != null && <RequirementInfo label="Hours / visits / sessions">{requirement.details.requiredUnits}</RequirementInfo>}
+                {requirement.details.paymentBasis && <RequirementInfo label="Payment basis">{requirement.details.paymentBasis.replace(/_/g, ' ')}</RequirementInfo>}
+                {requirement.details.dutyCategory && <RequirementInfo label="Live-in duty">{requirement.details.dutyCategory.replace(/_/g, ' ')}</RequirementInfo>}
+                {requirement.details.patientAge != null && <RequirementInfo label="Patient or family age">{requirement.details.patientAge}</RequirementInfo>}
+                {requirement.details.patientGender && <RequirementInfo label="Patient or family gender">{requirement.details.patientGender}</RequirementInfo>}
+                {requirement.details.careResponsibilities?.length ? <RequirementInfo label="Responsibilities">{requirement.details.careResponsibilities.map((value) => value.replace(/_/g, ' ')).join(', ')}</RequirementInfo> : null}
+                {requirement.details.nightAssistance !== undefined && <RequirementInfo label="Night assistance">{requirement.details.nightAssistance ? 'Needed' : 'Not needed'}</RequirementInfo>}
+                {requirement.details.description && <RequirementInfo label="Description" className="col-span-2 sm:col-span-3">{requirement.details.description}</RequirementInfo>}
+                {requirement.details.specialInstructions && <RequirementInfo label="Special instructions" className="col-span-2 sm:col-span-3">{requirement.details.specialInstructions}</RequirementInfo>}
+                {requirement.details.interviewInstructions && <RequirementInfo label="Interview instructions" className="col-span-2 sm:col-span-3">{requirement.details.interviewInstructions}</RequirementInfo>}
+                {requirement.details.equipmentRequirements && <RequirementInfo label="Equipment requirements">{requirement.details.equipmentRequirements}</RequirementInfo>}
+                {requirement.details.materialsRequirements && <RequirementInfo label="Materials requirements">{requirement.details.materialsRequirements}</RequirementInfo>}
+                {requirement.details.healthRequirements && <RequirementInfo label="Health or care requirements" className="col-span-2 sm:col-span-3">{requirement.details.healthRequirements}</RequirementInfo>}
+              </div>
+            </div>}
 
           </CardContent>
         </Card>

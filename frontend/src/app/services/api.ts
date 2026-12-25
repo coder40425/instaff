@@ -392,6 +392,7 @@ export const workerService = {
   addLocation: async (data: {
     city: string;
     state?: string;
+    area?: string;
     latitude?: number;
     longitude?: number;
     isPrimary?: boolean;
@@ -429,6 +430,43 @@ export const workerService = {
   getPartnerAssociation: async (): Promise<WorkerPartnerAssociation | null> => {
     const response = await api.get('/worker/partner');
     return response.data.data;
+  },
+
+  uploadDocument: async (
+    file: File,
+    documentType: WorkerDocumentType,
+    replaceDocumentId?: string,
+    onProgress?: (progress: number) => void,
+  ): Promise<WorkerDocument> => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('documentType', documentType);
+    if (replaceDocumentId) form.append('replaceDocumentId', replaceDocumentId);
+    const response = await api.post('/worker/documents', form, {
+      onUploadProgress: (event) => {
+        if (event.total) onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      },
+    });
+    return response.data.data;
+  },
+
+  saveDocumentLink: async (data: {
+    documentType: WorkerDocumentType;
+    url: string;
+    fileName: string;
+    replaceDocumentId?: string;
+  }): Promise<WorkerDocument> => {
+    const response = await api.post('/worker/documents/link', data);
+    return response.data.data;
+  },
+
+  deleteDocument: async (documentId: string): Promise<void> => {
+    await api.delete(`/worker/documents/${documentId}`);
+  },
+
+  downloadDocument: async (documentId: string): Promise<Blob> => {
+    const response = await api.get(`/worker/documents/${documentId}/access`, { responseType: 'blob' });
+    return response.data;
   },
 
   acceptRequirementOffer: async (
@@ -628,6 +666,22 @@ export const adminService = {
 
 export type WorkerEmploymentPreferenceType = "REGULAR_EMPLOYMENT" | "GIG_WORK" | "LIVE_IN";
 
+export type WorkerDocumentType =
+  | "AADHAAR" | "PAN" | "QUALIFICATION_CERTIFICATE" | "RESUME" | "PASSPORT_PHOTO"
+  | "FULL_PHOTO" | "WORK_PHOTO" | "WORK_VIDEO" | "DIGILOCKER_REFERENCE" | "OTHER";
+
+export type WorkerDocument = {
+  id: string;
+  documentType: WorkerDocumentType;
+  fileName: string;
+  mimeType: string | null;
+  fileSize: number | null;
+  createdAt: string;
+  source: "PRIVATE_UPLOAD" | "EXTERNAL_LINK";
+  externalUrl?: string;
+  verificationStatus: "UNVERIFIED";
+};
+
 export type RegularEmploymentRatePayload = {
   id?: string;
   dutyHours: number;
@@ -650,6 +704,7 @@ export type WorkerEmploymentPreferencePayload = {
   selectedOptions?: string[];
   dutyHourOptions?: string[];
   shiftPreferences?: string[];
+  availabilityOptions?: string[];
   regularRates?: RegularEmploymentRatePayload[];
   gigRates?: GigWorkRatePayload[];
   foodPreference?: "VEG" | "NON_VEG" | "BOTH";
@@ -659,6 +714,17 @@ export type WorkerEmploymentPreferencePayload = {
   outstationWilling?: boolean;
   expectedMonthlySalary?: number;
   joiningDate?: string;
+  details?: {
+    previousSalary?: number;
+    minimumExpectedSalary?: number;
+    expectedSalary?: number;
+    geography?: "LOCAL" | "DOMESTIC" | "INTERNATIONAL" | "BOTH";
+    workMode?: "ON_SITE" | "REMOTE" | "HYBRID";
+    experienceLevel?: "FRESHER" | "EXPERIENCED";
+    durationUnit?: "HOURS" | "VISITS" | "SESSIONS" | "DAYS";
+    flexibleArrangements?: boolean;
+    workFromHome?: boolean;
+  };
 };
 
 export type UpdateWorkerProfilePayload = {
@@ -666,6 +732,10 @@ export type UpdateWorkerProfilePayload = {
   profilePhotoUrl?: string;
   skillIds?: string[];
   gender?: string;
+  age?: number;
+  professionalRole?: string;
+  experienceMonths?: number;
+  alternateContactNumbers?: string[];
   dateOfBirth?: string;
   height?: number;
   weight?: number;
@@ -699,6 +769,7 @@ export type UpdateWorkerProfilePayload = {
   locations?: Array<{
     city: string;
     state?: string;
+    area?: string;
     latitude?: number;
     longitude?: number;
     isPrimary?: boolean;

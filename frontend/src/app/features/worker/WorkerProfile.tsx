@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -36,6 +36,7 @@ import {
   type UpdateWorkerProfilePayload,
   type WorkerEmploymentPreferencePayload,
   type WorkerEmploymentPreferenceType,
+  type WorkerDocumentType,
 } from "../../services/api";
 
 import type {
@@ -50,6 +51,8 @@ import {
   Navigation,
   Plus,
   Trash2,
+  Download,
+  ExternalLink,
 } from "lucide-react";
 
 /* -------------------------------------------------------------------------- */
@@ -95,6 +98,16 @@ const EMPLOYMENT_PREFERENCE_CARDS: Array<{
 ];
 
 const GIG_WORK_OPTIONS = [
+  { value: "ONE_TIME", label: "One-Time", defaultUnit: "PER_JOB" },
+  { value: "HOURLY", label: "Hourly", defaultUnit: "PER_HOUR" },
+  { value: "SESSION", label: "Session", defaultUnit: "PER_SESSION" },
+  { value: "HALF_DAY", label: "Half-Day", defaultUnit: "PER_DAY" },
+  { value: "FULL_DAY", label: "Full-Day", defaultUnit: "PER_DAY" },
+  { value: "DAILY", label: "Daily", defaultUnit: "PER_DAY" },
+  { value: "MULTIPLE_VISITS", label: "Multiple Visits", defaultUnit: "PER_VISIT" },
+  { value: "WEEKLY", label: "Weekly", defaultUnit: "PER_WEEK" },
+  { value: "MONTHLY", label: "Monthly", defaultUnit: "PER_MONTH" },
+  // Legacy service types remain selectable for profiles already using them.
   { value: "ONE_TIME_WORK", label: "One-Time Work", defaultUnit: "PER_JOB" },
   { value: "VISIT_HOME_VISIT", label: "Visit / Home Visit", defaultUnit: "PER_VISIT" },
   { value: "SESSION_WORK", label: "Session Work", defaultUnit: "PER_SESSION" },
@@ -117,9 +130,10 @@ const GIG_RATE_UNITS = [
 
 const SHIFT_PREFERENCES = [
   { value: "DAY", label: "Day" },
-  { value: "EVENING", label: "Evening" },
   { value: "NIGHT", label: "Night" },
+  { value: "ROTATIONAL", label: "Rotational" },
   { value: "FLEXIBLE", label: "Flexible" },
+  { value: "EVENING", label: "Evening" },
 ];
 
 const WEEKLY_OFF_OPTIONS = [
@@ -133,6 +147,15 @@ const WEEKLY_OFF_OPTIONS = [
   { value: "FLEXIBLE", label: "Flexible" },
 ];
 
+const REGULAR_DUTY_HOUR_OPTIONS = [
+  { value: "PART_TIME_3_4", label: "Part-time · 3–4 hours" },
+  { value: "PART_TIME_4_6", label: "Part-time · 4–6 hours" },
+  { value: "FULL_TIME_8_10", label: "Full-time · 8–10 hours" },
+  { value: "FULL_TIME_10_12", label: "Full-time · 10–12 hours" },
+];
+
+const GIG_AVAILABILITY_OPTIONS = ["MORNING", "NOON", "EVENING", "LATE_EVENING", "FLEXIBLE"];
+
 const createEmploymentPreferenceDraft = (
   type: WorkerEmploymentPreferenceType,
   priority: number,
@@ -141,12 +164,21 @@ const createEmploymentPreferenceDraft = (
   priority,
   employmentTypes: [],
   selectedOptions: [],
+  dutyHourOptions: [],
   shiftPreferences: [],
+  availabilityOptions: [],
   regularRates: [],
   gigRates: [],
   liveInDutyConfirmed: false,
   expectedMonthlySalary: "",
   joiningDate: "",
+  previousSalary: "",
+  minimumExpectedSalary: "",
+  expectedSalary: "",
+  geography: "DOMESTIC",
+  workMode: "ON_SITE",
+  durationUnit: "HOURS",
+  workFromHome: false,
 });
 
 const COUNTRY_OPTIONS = [
@@ -161,6 +193,19 @@ const COUNTRY_OPTIONS = [
   "Other",
 ];
 
+const DOCUMENT_TYPE_OPTIONS: Array<{ value: WorkerDocumentType; label: string }> = [
+  { value: "AADHAAR", label: "Aadhaar" },
+  { value: "PAN", label: "PAN" },
+  { value: "QUALIFICATION_CERTIFICATE", label: "Qualification certificate" },
+  { value: "RESUME", label: "CV / Resume" },
+  { value: "PASSPORT_PHOTO", label: "Passport-size photograph" },
+  { value: "FULL_PHOTO", label: "Full photograph" },
+  { value: "WORK_PHOTO", label: "Work photograph" },
+  { value: "WORK_VIDEO", label: "Work video" },
+  { value: "DIGILOCKER_REFERENCE", label: "DigiLocker reference" },
+  { value: "OTHER", label: "Other" },
+];
+
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
 /* -------------------------------------------------------------------------- */
@@ -169,6 +214,10 @@ interface WorkerProfileForm {
   aadhaarNumber?: string;
   profilePhotoUrl?: string;
 
+  age?: number;
+  professionalRole?: string;
+  alternateContactNumber1?: string;
+  alternateContactNumber2?: string;
   gender?: string;
   dateOfBirth?: string;
   height?: number;
@@ -182,12 +231,13 @@ interface WorkerProfileForm {
   skillIds?: string[];
 
   experience?: number;
+  experienceMonthsPart?: number;
   expectedSalary?: number;
 
   employmentTypes?: string[];
 
-  workMode?: string;
-  workGeography?: string;
+  workMode?: "ON_SITE" | "REMOTE" | "HYBRID";
+  workGeography?: "DOMESTIC" | "INTERNATIONAL" | "BOTH";
   preferredCountries?: string[];
 
   aboutYourself?: string;
@@ -202,6 +252,16 @@ interface WorkerProfileForm {
   motherName?: string;
   emergencyContact?: string;
   emergencyContactNumber?: string;
+}
+
+interface WorkerUploadQueueItem {
+  id: string;
+  file: File;
+  documentType: WorkerDocumentType;
+  replaceDocumentId?: string;
+  progress: number;
+  status: "QUEUED" | "UPLOADING" | "FAILED";
+  error?: string;
 }
 
 interface RegularRateDraft {
@@ -224,7 +284,9 @@ interface EmploymentPreferenceDraft {
   priority: number;
   employmentTypes: string[];
   selectedOptions: string[];
+  dutyHourOptions: string[];
   shiftPreferences: string[];
+  availabilityOptions: string[];
   regularRates: RegularRateDraft[];
   gigRates: GigRateDraft[];
   liveInDutyConfirmed: boolean;
@@ -235,12 +297,22 @@ interface EmploymentPreferenceDraft {
   outstationWilling?: boolean;
   expectedMonthlySalary: string;
   joiningDate: string;
+  previousSalary: string;
+  minimumExpectedSalary: string;
+  expectedSalary: string;
+  geography?: "LOCAL" | "DOMESTIC" | "INTERNATIONAL" | "BOTH";
+  workMode?: "ON_SITE" | "REMOTE" | "HYBRID";
+  experienceLevel?: "FRESHER" | "EXPERIENCED";
+  durationUnit?: "HOURS" | "VISITS" | "SESSIONS" | "DAYS";
+  flexibleArrangements?: boolean;
+  workFromHome?: boolean;
 }
 
 interface WorkerLocation {
   id: string;
   city: string;
   state: string | null;
+  area?: string | null;
   latitude: number | null;
   longitude: number | null;
   isPrimary?: boolean;
@@ -251,6 +323,7 @@ interface WorkerLocation {
 interface LocationForm {
   city: string;
   state: string;
+  area: string;
   latitude?: number;
   longitude?: number;
 }
@@ -258,6 +331,7 @@ interface LocationForm {
 interface WorkerLocationDraft {
   city: string;
   state?: string;
+  area?: string;
   latitude?: number;
   longitude?: number;
   isPrimary: boolean;
@@ -343,6 +417,8 @@ export default function WorkerProfile() {
   const queryClient = useQueryClient();
 
   const [loading, setLoading] = useState(false);
+  const [registrationStep, setRegistrationStep] = useState(0);
+  const registrationSteps = ["Personal & skills", "Work preferences", "Contacts & locations", "Documents"];
 
   /* ----------------------------- Skill picker ---------------------------- */
 
@@ -364,6 +440,7 @@ export default function WorkerProfile() {
     useState<LocationForm>({
       city: "",
       state: "",
+      area: "",
       latitude: undefined,
       longitude: undefined,
     });
@@ -375,6 +452,17 @@ export default function WorkerProfile() {
     useState<EmploymentPreferenceDraft[]>([]);
   const [activeEmploymentPreference, setActiveEmploymentPreference] =
     useState<WorkerEmploymentPreferenceType>("REGULAR_EMPLOYMENT");
+  const documentInputRef = useRef<HTMLInputElement>(null);
+  const [documentType, setDocumentType] = useState<WorkerDocumentType>("AADHAAR");
+  const [replacementDocumentId, setReplacementDocumentId] = useState<string | undefined>();
+  const [uploadQueue, setUploadQueue] = useState<WorkerUploadQueueItem[]>([]);
+  const [documentActionId, setDocumentActionId] = useState<string | null>(null);
+  const [documentLinkDraft, setDocumentLinkDraft] = useState({
+    documentType: "RESUME" as WorkerDocumentType,
+    fileName: "",
+    url: "",
+    replaceDocumentId: undefined as string | undefined,
+  });
 
   /* ------------------------------------------------------------------------ */
   /* Profile form                                                             */
@@ -387,6 +475,7 @@ export default function WorkerProfile() {
     reset,
     watch,
     setValue,
+    formState: { errors },
   } = useForm<WorkerProfileForm>({
     defaultValues: {
       languagesKnown: [],
@@ -463,6 +552,7 @@ export default function WorkerProfile() {
             id: "legacy-profile-location",
             city: existingProfile.city,
             state: existingProfile.state ?? null,
+            area: null,
             latitude: existingProfile.latitude ?? null,
             longitude: existingProfile.longitude ?? null,
             isPrimary: true,
@@ -499,7 +589,9 @@ export default function WorkerProfile() {
       ...createEmploymentPreferenceDraft(preference.type, preference.priority ?? index + 1),
       employmentTypes: preference.employmentTypes ?? [],
       selectedOptions: preference.selectedOptions ?? [],
+      dutyHourOptions: preference.dutyHourOptions ?? [],
       shiftPreferences: preference.shiftPreferences ?? [],
+      availabilityOptions: preference.availabilityOptions ?? [],
       regularRates: (preference.regularRates ?? []).map((rate: any) => ({
         id: rate.id,
         dutyHours: String(rate.dutyHours),
@@ -525,6 +617,17 @@ export default function WorkerProfile() {
       joiningDate: preference.joiningDate
         ? new Date(preference.joiningDate).toISOString().slice(0, 10)
         : "",
+      previousSalary: preference.details?.previousSalary == null ? "" : String(preference.details.previousSalary),
+      minimumExpectedSalary: preference.details?.minimumExpectedSalary == null ? "" : String(preference.details.minimumExpectedSalary),
+      expectedSalary: preference.details?.expectedSalary == null
+        ? (preference.expectedMonthlySalary == null ? "" : String(preference.expectedMonthlySalary))
+        : String(preference.details.expectedSalary),
+      geography: preference.details?.geography ?? existingProfile.workGeography ?? "DOMESTIC",
+      workMode: preference.details?.workMode ?? existingProfile.workMode ?? "ON_SITE",
+      experienceLevel: preference.details?.experienceLevel,
+      durationUnit: preference.details?.durationUnit ?? "HOURS",
+      flexibleArrangements: preference.details?.flexibleArrangements,
+      workFromHome: preference.details?.workFromHome ?? false,
     }));
     setEmploymentPreferences(preferenceDrafts);
     setActiveEmploymentPreference(preferenceDrafts[0]?.type ?? "REGULAR_EMPLOYMENT");
@@ -535,6 +638,11 @@ export default function WorkerProfile() {
 
       profilePhotoUrl:
         existingProfile.profilePhotoUrl ?? "",
+
+      age: existingProfile.age ?? undefined,
+      professionalRole: existingProfile.professionalRole ?? "",
+      alternateContactNumber1: existingProfile.alternateContactNumbers?.[0] ?? "",
+      alternateContactNumber2: existingProfile.alternateContactNumbers?.[1] ?? "",
 
       gender:
         existingProfile.gender ?? undefined,
@@ -564,6 +672,10 @@ export default function WorkerProfile() {
 
       experience:
         existingProfile.experience ?? undefined,
+
+      experienceMonthsPart: existingProfile.experienceMonths == null
+        ? undefined
+        : existingProfile.experienceMonths % 12,
 
       expectedSalary:
         existingProfile.expectedSalary ?? undefined,
@@ -781,6 +893,94 @@ export default function WorkerProfile() {
       ),
     }));
 
+  const uploadQueuedDocument = async (item: WorkerUploadQueueItem) => {
+    setUploadQueue((current) => current.map((queued) => queued.id === item.id
+      ? { ...queued, status: "UPLOADING", progress: 0, error: undefined }
+      : queued));
+    try {
+      await workerService.uploadDocument(
+        item.file,
+        item.documentType,
+        item.replaceDocumentId,
+        (progress) => setUploadQueue((current) => current.map((queued) => queued.id === item.id ? { ...queued, progress } : queued)),
+      );
+      setUploadQueue((current) => current.filter((queued) => queued.id !== item.id));
+      await queryClient.invalidateQueries({ queryKey: ["worker-profile"] });
+      toast.success(`${item.file.name} uploaded securely.`);
+      return true;
+    } catch (error: any) {
+      const message = getApiErrorMessage(error, "Upload failed. Retry the file when you are ready.");
+      setUploadQueue((current) => current.map((queued) => queued.id === item.id
+        ? { ...queued, status: "FAILED", error: message }
+        : queued));
+      toast.error(message);
+      return false;
+    }
+  };
+
+  const queueDocumentUpload = (file: File, type: WorkerDocumentType, replaceId?: string) => {
+    const item: WorkerUploadQueueItem = {
+      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      file,
+      documentType: type,
+      replaceDocumentId: replaceId,
+      progress: 0,
+      status: "QUEUED",
+    };
+    setUploadQueue((current) => [...current, item]);
+    setReplacementDocumentId(undefined);
+    if (existingProfile) void uploadQueuedDocument(item);
+  };
+
+  const deleteProfileDocument = async (documentId: string) => {
+    setDocumentActionId(documentId);
+    try {
+      await workerService.deleteDocument(documentId);
+      await queryClient.invalidateQueries({ queryKey: ["worker-profile"] });
+      toast.success("Document removed.");
+    } catch (error: any) {
+      toast.error(getApiErrorMessage(error, "Could not remove this document."));
+    } finally {
+      setDocumentActionId(null);
+    }
+  };
+
+  const downloadProfileDocument = async (document: { id: string; fileName: string }) => {
+    setDocumentActionId(document.id);
+    try {
+      const blob = await workerService.downloadDocument(document.id);
+      const href = URL.createObjectURL(blob);
+      const link = window.document.createElement("a");
+      link.href = href;
+      link.download = document.fileName;
+      link.click();
+      URL.revokeObjectURL(href);
+    } catch (error: any) {
+      toast.error(getApiErrorMessage(error, "Could not download this document."));
+    } finally {
+      setDocumentActionId(null);
+    }
+  };
+
+  const saveExternalDocumentLink = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!existingProfile) {
+      toast.error("Save your worker profile before adding an external link.");
+      return;
+    }
+    setDocumentActionId("external-link");
+    try {
+      await workerService.saveDocumentLink(documentLinkDraft);
+      setDocumentLinkDraft({ documentType: "RESUME", fileName: "", url: "", replaceDocumentId: undefined });
+      await queryClient.invalidateQueries({ queryKey: ["worker-profile"] });
+      toast.success("External link saved. It is shown as unverified.");
+    } catch (error: any) {
+      toast.error(getApiErrorMessage(error, "Could not save this link."));
+    } finally {
+      setDocumentActionId(null);
+    }
+  };
+
   /* ------------------------------------------------------------------------ */
   /* Profile submit                                                           */
   /* ------------------------------------------------------------------------ */
@@ -803,9 +1003,46 @@ export default function WorkerProfile() {
       return;
     }
 
+    if (!existingProfile) {
+      const age = Number(data.age);
+      const contacts = [data.alternateContactNumber1?.trim(), data.alternateContactNumber2?.trim()];
+      const validContact = (value?: string) => !!value && /^(?:[6-9]\d{9}|\+?[1-9]\d{9,14})$/.test(value.replace(/[\s()-]/g, ""));
+      if (!Number.isInteger(age) || age < 18 || age > 70) {
+        toast.error("Enter an age from 18 to 70.");
+        return;
+      }
+      if (!data.professionalRole?.trim()) {
+        toast.error("Enter your worker role.");
+        return;
+      }
+      if (!data.education && employmentPreferences.some((preference) => preference.type !== "GIG_WORK")) {
+        toast.error("Choose a qualification for Regular Employment or Live-in work.");
+        return;
+      }
+      if (!data.workMode || (employmentPreferences.some((preference) => preference.type !== "GIG_WORK") && !data.workGeography)) {
+        toast.error("Choose the required work mode and geography for your selected model.");
+        return;
+      }
+      if (!Number.isInteger(data.experienceMonthsPart ?? 0) || (data.experienceMonthsPart ?? 0) < 0 || (data.experienceMonthsPart ?? 0) > 11) {
+        toast.error("Additional experience months must be between 0 and 11.");
+        return;
+      }
+      if (!validContact(contacts[0]) || !validContact(contacts[1]) || contacts[0] === contacts[1]) {
+        toast.error("Enter two different, valid alternate contact numbers.");
+        return;
+      }
+    }
+
     const hadSavedPreferences = Boolean(existingProfile?.employmentPreferences?.length);
     if (employmentPreferences.length === 0 && (!existingProfile || hadSavedPreferences)) {
       toast.error("Select at least one employment preference.");
+      return;
+    }
+
+    const totalExperienceMonths = (Number.isFinite(data.experience) ? Number(data.experience) : 0) * 12 +
+      (Number.isFinite(data.experienceMonthsPart) ? Number(data.experienceMonthsPart) : 0);
+    if (employmentPreferences.some((preference) => preference.experienceLevel === "EXPERIENCED") && totalExperienceMonths === 0) {
+      toast.error("Add your years and months of experience, or choose Fresher for that model.");
       return;
     }
 
@@ -815,9 +1052,11 @@ export default function WorkerProfile() {
           dutyHours: Number(rate.dutyHours),
           monthlySalary: Number(rate.monthlySalary),
         }));
-        if (preference.employmentTypes.length === 0 || rates.length === 0 ||
+        if ((preference.employmentTypes.length === 0 && !preference.workFromHome) || rates.length === 0 ||
           rates.some((rate) => !Number.isFinite(rate.dutyHours) || rate.dutyHours < 1 || rate.dutyHours > 24 ||
-            !Number.isFinite(rate.monthlySalary) || rate.monthlySalary <= 0) ||
+            !Number.isFinite(rate.monthlySalary) || rate.monthlySalary < 0) ||
+          (!existingProfile && (!preference.experienceLevel ||
+            ![preference.previousSalary, preference.minimumExpectedSalary, preference.expectedSalary].every((value) => value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) >= 0))) ||
           new Set(rates.map((rate) => rate.dutyHours)).size !== rates.length) {
           toast.error("Complete Regular Employment arrangements and unique, valid duty-hour rates.");
           return;
@@ -826,8 +1065,10 @@ export default function WorkerProfile() {
       if (preference.type === "GIG_WORK") {
         if (preference.selectedOptions.length === 0 ||
           preference.gigRates.length !== preference.selectedOptions.length ||
-          preference.gigRates.some((rate) => !Number.isFinite(Number(rate.rate)) || Number(rate.rate) <= 0 || !rate.rateUnit)) {
-          toast.error("Select Gig Work options and enter a positive rate for each one.");
+          preference.gigRates.some((rate) => !Number.isFinite(Number(rate.rate)) || Number(rate.rate) < 0 || !rate.rateUnit) ||
+          (!existingProfile && (preference.availabilityOptions.length === 0 || !preference.experienceLevel)) ||
+          !preference.durationUnit) {
+          toast.error("Complete Gig Work service, availability, experience, location and rate details.");
           return;
         }
       }
@@ -835,9 +1076,11 @@ export default function WorkerProfile() {
         !preference.liveInDutyConfirmed || !preference.foodPreference ||
         preference.accommodationProvided === undefined || !preference.weeklyOff ||
         preference.nightResponsibility === undefined || preference.outstationWilling === undefined ||
-        !Number.isFinite(Number(preference.expectedMonthlySalary)) || Number(preference.expectedMonthlySalary) <= 0
+        (!existingProfile && (!preference.experienceLevel || preference.flexibleArrangements === undefined ||
+          ![preference.previousSalary, preference.minimumExpectedSalary, preference.expectedSalary].every((value) => value.trim() !== "" && Number.isFinite(Number(value)) && Number(value) >= 0))) ||
+        (preference.expectedMonthlySalary.trim() !== "" && (!Number.isFinite(Number(preference.expectedSalary)) || Number(preference.expectedSalary) < 0))
       )) {
-        toast.error("Complete the 24-hour Live-in details and expected monthly salary.");
+        toast.error("Complete the 24-hour Live-in experience, salary and facility details.");
         return;
       }
     }
@@ -873,9 +1116,10 @@ export default function WorkerProfile() {
         dutyHourOptions: preference.type === "LIVE_IN"
           ? (preference.liveInDutyConfirmed ? ["24_HOURS"] : [])
           : preference.type === "REGULAR_EMPLOYMENT"
-            ? preference.regularRates.map((rate) => rate.dutyHours.trim())
+            ? preference.dutyHourOptions
             : [],
         shiftPreferences: preference.type === "REGULAR_EMPLOYMENT" ? preference.shiftPreferences : [],
+        availabilityOptions: preference.type === "GIG_WORK" ? preference.availabilityOptions : [],
         regularRates: preference.type === "REGULAR_EMPLOYMENT"
           ? preference.regularRates.map((rate) => ({
               id: rate.id,
@@ -899,9 +1143,20 @@ export default function WorkerProfile() {
           weeklyOff: preference.weeklyOff,
           nightResponsibility: preference.nightResponsibility,
           outstationWilling: preference.outstationWilling,
-          expectedMonthlySalary: Number(preference.expectedMonthlySalary),
+          expectedMonthlySalary: Number(preference.expectedSalary),
           joiningDate: preference.joiningDate || undefined,
         }),
+        details: {
+          previousSalary: preference.previousSalary.trim() === "" ? undefined : Number(preference.previousSalary),
+          minimumExpectedSalary: preference.minimumExpectedSalary.trim() === "" ? undefined : Number(preference.minimumExpectedSalary),
+          expectedSalary: preference.expectedSalary.trim() === "" ? undefined : Number(preference.expectedSalary),
+          geography: preference.type === "GIG_WORK" ? preference.geography : data.workGeography,
+          workMode: data.workMode,
+          experienceLevel: preference.experienceLevel,
+          durationUnit: preference.type === "GIG_WORK" ? preference.durationUnit : undefined,
+          flexibleArrangements: preference.type === "LIVE_IN" ? preference.flexibleArrangements : undefined,
+          workFromHome: preference.type === "REGULAR_EMPLOYMENT" ? preference.workFromHome : undefined,
+        },
       }));
       const removedPreferenceTypes = (existingProfile?.employmentPreferences ?? [])
         .map((preference: any) => preference.type as WorkerEmploymentPreferenceType)
@@ -909,6 +1164,20 @@ export default function WorkerProfile() {
 
       const payload: UpdateWorkerProfilePayload = {
         ...data,
+        age: data.age === undefined || Number.isNaN(data.age) ? undefined : Number(data.age),
+        professionalRole: data.professionalRole?.trim() || undefined,
+        ...((data.alternateContactNumber1?.trim() && data.alternateContactNumber2?.trim()) && {
+          alternateContactNumbers: [data.alternateContactNumber1, data.alternateContactNumber2]
+            .map((number) => number.replace(/[\s()-]/g, "").trim()),
+        }),
+        experienceMonths: (Number.isFinite(data.experience) ? Number(data.experience) : 0) * 12 +
+          (Number.isFinite(data.experienceMonthsPart) ? Number(data.experienceMonthsPart) : 0),
+        experience: Number.isFinite(data.experience) ? Number(data.experience) : 0,
+        expectedSalary: Number(
+          employmentPreferences.find((preference) => preference.type === "REGULAR_EMPLOYMENT")?.expectedSalary ||
+          employmentPreferences.find((preference) => preference.type === "LIVE_IN")?.expectedSalary ||
+          (Number.isFinite(data.expectedSalary) ? data.expectedSalary : 0),
+        ),
         ...(!existingProfile && { locations: newProfileLocations }),
         ...(hasPreferenceUpdate && {
           employmentPreferences: preferencePayload,
@@ -925,18 +1194,6 @@ export default function WorkerProfile() {
           data.weight !== undefined &&
           !Number.isNaN(data.weight)
             ? Number(data.weight)
-            : undefined,
-
-        experience:
-          data.experience !== undefined &&
-          !Number.isNaN(data.experience)
-            ? Number(data.experience)
-            : undefined,
-
-        expectedSalary:
-          data.expectedSalary !== undefined &&
-          !Number.isNaN(data.expectedSalary)
-            ? Number(data.expectedSalary)
             : undefined,
 
         preferredWorkingRadius:
@@ -996,9 +1253,12 @@ export default function WorkerProfile() {
             : data.preferredCountries ?? [],
       };
 
-      await profileService.updateWorker(
-        payload
-      );
+      await profileService.updateWorker(payload);
+
+      let failedUploads = false;
+      for (const item of uploadQueue) {
+        if (!await uploadQueuedDocument(item)) failedUploads = true;
+      }
 
       await queryClient.invalidateQueries({
         queryKey: ["worker-profile"],
@@ -1007,9 +1267,9 @@ export default function WorkerProfile() {
         queryKey: ["worker-locations"],
       });
 
-      toast.success(
-        "Profile updated successfully!"
-      );
+      toast.success(failedUploads
+        ? "Profile saved. One or more document uploads need a retry."
+        : "Profile updated successfully!");
     } catch (error: any) {
       console.error(
         "Profile update error:",
@@ -1112,13 +1372,14 @@ export default function WorkerProfile() {
         {
           city: locationForm.city.trim(),
           state: locationForm.state.trim() || undefined,
+          area: locationForm.area.trim() || undefined,
           latitude: locationForm.latitude,
           longitude: locationForm.longitude,
           isPrimary: current.length === 0,
         },
       ]);
       toast.success("Work location added to your profile.");
-      setLocationForm({ city: "", state: "", latitude: undefined, longitude: undefined });
+      setLocationForm({ city: "", state: "", area: "", latitude: undefined, longitude: undefined });
       setShowAddLocation(false);
       return;
     }
@@ -1129,6 +1390,7 @@ export default function WorkerProfile() {
       await workerService.addLocation({
         city: locationForm.city.trim(),
         state: locationForm.state.trim() || undefined,
+        area: locationForm.area.trim() || undefined,
         latitude: locationForm.latitude,
         longitude: locationForm.longitude,
       });
@@ -1140,6 +1402,7 @@ export default function WorkerProfile() {
       setLocationForm({
         city: "",
         state: "",
+        area: "",
         latitude: undefined,
         longitude: undefined,
       });
@@ -1367,11 +1630,38 @@ export default function WorkerProfile() {
             className="space-y-6"
           >
 
+            <Card>
+              <CardContent className="p-4 sm:p-5">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold">{registrationSteps[registrationStep]}</p>
+                    <p className="text-xs text-neutral-500">Step {registrationStep + 1} of {registrationSteps.length}</p>
+                  </div>
+                  <span className="text-sm font-medium text-neutral-500">{Math.round(((registrationStep + 1) / registrationSteps.length) * 100)}%</span>
+                </div>
+                <div className="mb-4 h-1.5 overflow-hidden rounded-full bg-neutral-800">
+                  <div className="h-full rounded-full bg-blue-500 transition-all" style={{ width: `${((registrationStep + 1) / registrationSteps.length) * 100}%` }} />
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {registrationSteps.map((step, index) => (
+                    <button
+                      key={step}
+                      type="button"
+                      onClick={() => setRegistrationStep(index)}
+                      aria-current={registrationStep === index ? "step" : undefined}
+                      className={`rounded-md border px-2 py-2 text-left text-xs sm:text-sm ${registrationStep === index ? "border-blue-500 bg-blue-500/10 font-semibold text-blue-500" : "border-neutral-800 text-neutral-500 hover:border-neutral-600"}`}
+                    >{index + 1}. {step}</button>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
             {/* ---------------------------------------------------------------- */}
             {/* Documents                                                       */}
             {/* ---------------------------------------------------------------- */}
 
-            <Section title="Documents">
+            {registrationStep === 3 && <Section title="Identity & Documents">
+              <p className="text-sm text-neutral-500">Your Aadhaar number is used only for registration and verification. Document metadata shown here never includes private file links.</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
 
                 <div className="space-y-2">
@@ -1387,15 +1677,15 @@ export default function WorkerProfile() {
                     placeholder="12-digit Aadhaar number"
                     maxLength={12}
                     {...register(
-                      "aadhaarNumber"
+                      "aadhaarNumber",
+                      { required: "Aadhaar number is required", pattern: { value: /^\d{12}$/, message: "Enter exactly 12 digits" } },
                     )}
                   />
+                  {errors.aadhaarNumber && <p className="text-xs text-red-500">{errors.aadhaarNumber.message}</p>}
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="profilePhotoUrl">
-                    Profile Photo URL
-                  </Label>
+                  <Label htmlFor="profilePhotoUrl">Existing profile photo URL</Label>
 
                   <Input
                     id="profilePhotoUrl"
@@ -1407,13 +1697,123 @@ export default function WorkerProfile() {
                 </div>
 
               </div>
-            </Section>
+
+              <div className="rounded-lg border border-dashed border-neutral-700 p-4">
+                <p className="font-medium">Worker documents and media</p>
+                <p className="mt-1 text-sm text-neutral-500">Private uploads are available only through your authenticated account and the admin verification workflow. Aadhaar and PAN cannot be added as external links.</p>
+                {existingProfile?.documents?.length ? (
+                  <ul className="mt-3 space-y-2">
+                    {existingProfile.documents.map((document: any) => (
+                      <li key={document.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-neutral-800 px-3 py-2 text-sm">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium">{document.fileName}</span>
+                          <span className="text-xs text-neutral-500">
+                            {String(document.documentType).replace(/_/g, " ")}
+                            {document.fileSize ? ` · ${(document.fileSize / 1024).toFixed(0)} KB` : ""}
+                            {document.source === "EXTERNAL_LINK" ? " · External link · Unverified" : " · Private upload · Unverified"}
+                          </span>
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {document.source === "EXTERNAL_LINK" ? (
+                            <a className="rounded px-2 py-1 text-xs underline" href={document.externalUrl} target="_blank" rel="noopener noreferrer">Open link</a>
+                          ) : (
+                            <Button type="button" size="sm" variant="ghost" disabled={documentActionId === document.id} onClick={() => downloadProfileDocument(document)} aria-label={`Download ${document.fileName}`}>
+                              <Download className="mr-1 h-3.5 w-3.5" /> Download
+                            </Button>
+                          )}
+                          {document.source === "EXTERNAL_LINK" && (
+                            <Button type="button" size="sm" variant="ghost" onClick={() => setDocumentLinkDraft({ documentType: document.documentType, fileName: document.fileName, url: document.externalUrl ?? "", replaceDocumentId: document.id })}>Edit</Button>
+                          )}
+                          {document.source === "PRIVATE_UPLOAD" && (
+                            <Button type="button" size="sm" variant="ghost" onClick={() => { setDocumentType(document.documentType); setReplacementDocumentId(document.id); documentInputRef.current?.click(); }}>Replace</Button>
+                          )}
+                          <Button type="button" size="sm" variant="ghost" disabled={documentActionId === document.id} onClick={() => deleteProfileDocument(document.id)} aria-label={`Remove ${document.fileName}`}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-3 text-sm text-neutral-500">No documents have been uploaded.</p>
+                )}
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                  <div className="space-y-2">
+                    <Label htmlFor="workerDocumentType">Upload type</Label>
+                    <Select value={documentType} onValueChange={(value) => setDocumentType(value as WorkerDocumentType)}>
+                      <SelectTrigger id="workerDocumentType"><SelectValue /></SelectTrigger>
+                      <SelectContent>{DOCUMENT_TYPE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  <input
+                    ref={documentInputRef}
+                    className="hidden"
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.doc,.docx,.mp4,.webm,.mov"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      if (file) queueDocumentUpload(file, documentType, replacementDocumentId);
+                    }}
+                  />
+                  <Button type="button" variant="outline" onClick={() => documentInputRef.current?.click()}>
+                    <Download className="mr-2 h-4 w-4 rotate-180" /> Choose file
+                  </Button>
+                </div>
+                <p className="mt-2 text-xs text-neutral-500">PDF, common image and document files up to 20 MB. Work videos up to 100 MB. Uploads wait until your profile is first saved.</p>
+
+                {uploadQueue.length > 0 && <ul className="mt-3 space-y-2">
+                  {uploadQueue.map((item) => (
+                    <li key={item.id} className="rounded-md border border-neutral-800 px-3 py-2 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="min-w-0 truncate">{item.file.name} · {item.status === "UPLOADING" ? `${item.progress}%` : item.status === "FAILED" ? "Upload failed" : "Waiting for profile save"}</span>
+                        <div className="flex gap-1">
+                          {item.status === "FAILED" && existingProfile && <Button type="button" size="sm" variant="ghost" onClick={() => void uploadQueuedDocument(item)}>Retry</Button>}
+                          {item.status !== "UPLOADING" && <Button type="button" size="sm" variant="ghost" onClick={() => setUploadQueue((current) => current.filter((queued) => queued.id !== item.id))}>Remove</Button>}
+                        </div>
+                      </div>
+                      {item.status === "UPLOADING" && <div className="mt-2 h-1.5 overflow-hidden rounded bg-neutral-800"><div className="h-full bg-blue-500 transition-all" style={{ width: `${item.progress}%` }} /></div>}
+                      {item.error && <p className="mt-1 text-xs text-red-500">{item.error}</p>}
+                    </li>
+                  ))}
+                </ul>}
+
+                <form className="mt-5 space-y-3 border-t border-neutral-800 pt-4" onSubmit={saveExternalDocumentLink}>
+                  <p className="text-sm font-medium">External document or media link</p>
+                  <p className="text-xs text-neutral-500">HTTPS links are stored as unverified references. NearPassway does not fetch these URLs.</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="externalDocumentType">Link type</Label>
+                      <Select value={documentLinkDraft.documentType} onValueChange={(value) => setDocumentLinkDraft((draft) => ({ ...draft, documentType: value as WorkerDocumentType }))}>
+                        <SelectTrigger id="externalDocumentType"><SelectValue /></SelectTrigger>
+                        <SelectContent>{DOCUMENT_TYPE_OPTIONS.filter((option) => option.value !== "AADHAAR" && option.value !== "PAN").map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="externalDocumentName">Link title</Label>
+                      <Input id="externalDocumentName" required minLength={2} maxLength={160} value={documentLinkDraft.fileName} onChange={(event) => setDocumentLinkDraft((draft) => ({ ...draft, fileName: event.target.value }))} placeholder="Portfolio or certificate name" />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="externalDocumentUrl">HTTPS URL</Label>
+                    <Input id="externalDocumentUrl" type="url" required value={documentLinkDraft.url} onChange={(event) => setDocumentLinkDraft((draft) => ({ ...draft, url: event.target.value }))} placeholder="https://example.com/file" />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button type="submit" variant="outline" disabled={documentActionId === "external-link"}>
+                      <ExternalLink className="mr-2 h-4 w-4" /> {documentLinkDraft.replaceDocumentId ? "Update link" : "Save link"}
+                    </Button>
+                    {documentLinkDraft.replaceDocumentId && <Button type="button" variant="ghost" onClick={() => setDocumentLinkDraft({ documentType: "RESUME", fileName: "", url: "", replaceDocumentId: undefined })}>Cancel edit</Button>}
+                  </div>
+                </form>
+              </div>
+            </Section>}
 
             {/* ---------------------------------------------------------------- */}
             {/* Skills                                                          */}
             {/* ---------------------------------------------------------------- */}
 
-            <Section title="Skills">
+            {registrationStep === 0 && <Section title="Skills">
 
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -1544,8 +1944,7 @@ export default function WorkerProfile() {
                   <div className="flex flex-wrap gap-2">
                     {categories
                       .flatMap(
-                        (category) =>
-                          category.subCategories
+                        (category) => category.subCategories.map((skill) => ({ ...skill, categoryName: category.name }))
                       )
                       .filter((skill) =>
                         selectedSkillIds.includes(
@@ -1566,20 +1965,20 @@ export default function WorkerProfile() {
                             toggleSkill(skill.id)
                           }
                         >
-                          {skill.name} ×
+                          {skill.categoryName} · {skill.name} ×
                         </Badge>
                       ))}
                   </div>
                 </div>
               )}
 
-            </Section>
+            </Section>}
 
             {/* ---------------------------------------------------------------- */}
             {/* Personal                                                        */}
             {/* ---------------------------------------------------------------- */}
 
-            <Section title="Personal Information">
+            {registrationStep === 0 && <Section title="Personal Information">
 
               {watch("profilePhotoUrl") && (
                 <img
@@ -1597,6 +1996,18 @@ export default function WorkerProfile() {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+                <div className="space-y-2">
+                  <Label htmlFor="age">Age <span className="text-xs text-neutral-500">(18–70)</span></Label>
+                  <Input id="age" type="number" min={18} max={70} step={1} placeholder="Enter your age" {...register("age", { valueAsNumber: true, min: { value: 18, message: "Age must be at least 18" }, max: { value: 70, message: "Age cannot be over 70" }, validate: (value) => Number.isInteger(value) || "Age must be a whole number" })} />
+                  {errors.age && <p className="text-xs text-red-500">{errors.age.message}</p>}
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="professionalRole">Worker role</Label>
+                  <Input id="professionalRole" maxLength={120} placeholder="e.g. Cook, caregiver, driver" {...register("professionalRole", { required: !existingProfile ? "Worker role is required" : false, maxLength: { value: 120, message: "Keep the role under 120 characters" } })} />
+                  {errors.professionalRole && <p className="text-xs text-red-500">{errors.professionalRole.message}</p>}
+                </div>
 
                 <div className="space-y-2">
                   <Label>Gender</Label>
@@ -1791,13 +2202,13 @@ export default function WorkerProfile() {
                 </div>
               </div>
 
-            </Section>
+            </Section>}
 
             {/* ---------------------------------------------------------------- */}
             {/* Professional                                                     */}
             {/* ---------------------------------------------------------------- */}
 
-            <Section title="Professional Details">
+            {registrationStep === 1 && <Section title="Professional Details">
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
 
@@ -1823,17 +2234,20 @@ export default function WorkerProfile() {
                 </div>
 
                 <div className="space-y-2">
+                  <Label htmlFor="experienceMonthsPart">Additional months</Label>
+                  <Input id="experienceMonthsPart" type="number" min={0} max={11} step={1} {...register("experienceMonthsPart", { valueAsNumber: true })} />
+                  <p className="text-xs text-neutral-500">Fresher workers can leave both experience values at zero.</p>
+                </div>
+
+                <div className="space-y-2">
                   <Label htmlFor="expectedSalary">
-                    Expected Salary (₹/month){" "}
-                    <span className="text-red-500">
-                      *
-                    </span>
+                    General expected salary (₹/month, optional)
                   </Label>
 
                   <Input
                     id="expectedSalary"
                     type="number"
-                    min="1"
+                    min="0"
                     {...register(
                       "expectedSalary",
                       {
@@ -1873,6 +2287,7 @@ export default function WorkerProfile() {
                           <SelectItem value="REMOTE">
                             Remote
                           </SelectItem>
+                          <SelectItem value="HYBRID">Hybrid</SelectItem>
                         </SelectContent>
                       </Select>
                     )}
@@ -1917,12 +2332,13 @@ export default function WorkerProfile() {
 
                         <SelectContent>
                           <SelectItem value="DOMESTIC">
-                            National & Domestic
+                            Domestic
                           </SelectItem>
 
                           <SelectItem value="INTERNATIONAL">
                             International
                           </SelectItem>
+                          <SelectItem value="BOTH">Domestic & international</SelectItem>
                         </SelectContent>
                       </Select>
                     )}
@@ -2088,9 +2504,9 @@ export default function WorkerProfile() {
                 />
               </div>
 
-            </Section>
+            </Section>}
 
-            <Section title="Employment Preferences">
+            {registrationStep === 1 && <Section title="Employment Preferences">
               <div className="space-y-2">
                 <p className="text-sm text-neutral-500">
                   Select any one, two, or all three preferences. Priority 1 is your highest preference.
@@ -2172,6 +2588,53 @@ export default function WorkerProfile() {
                       {EMPLOYMENT_PREFERENCE_CARDS.find((card) => card.type === activePreference.type)?.title}
                       {" · Priority "}{activePreference.priority}
                     </h3>
+                    <p className="mt-1 text-sm text-neutral-500">Set this model’s experience and compensation preferences. Your name and registered mobile stay linked to your account.</p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label>Experience level</Label>
+                      <select
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm"
+                        value={activePreference.experienceLevel ?? ""}
+                        onChange={(event) => {
+                          const value = (event.target.value || undefined) as EmploymentPreferenceDraft["experienceLevel"];
+                          updateEmploymentPreference(activePreference.type, (preference) => ({ ...preference, experienceLevel: value }));
+                          if (value === "FRESHER") {
+                            setValue("experience", 0, { shouldDirty: true });
+                            setValue("experienceMonthsPart", 0, { shouldDirty: true });
+                          }
+                        }}
+                      >
+                        <option value="">Choose experience level</option>
+                        <option value="FRESHER">Fresher</option>
+                        <option value="EXPERIENCED">Experienced</option>
+                      </select>
+                    </div>
+                    {activePreference.type !== "GIG_WORK" && (
+                      <div className="space-y-2">
+                        <Label>Salary history and expectation (₹/month)</Label>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          {(["previousSalary", "minimumExpectedSalary", "expectedSalary"] as const).map((field) => (
+                            <div key={field} className="space-y-1">
+                              <Label className="text-xs">{field === "previousSalary" ? "Previous" : field === "minimumExpectedSalary" ? "Minimum expected" : "Expected"}</Label>
+                              <Input
+                                type="number"
+                                min={0}
+                                step="1"
+                                aria-label={`${field} monthly salary`}
+                                value={activePreference[field]}
+                                onChange={(event) => updateEmploymentPreference(activePreference.type, (preference) => ({
+                                  ...preference,
+                                  [field]: event.target.value,
+                                  ...(preference.type === "LIVE_IN" && field === "expectedSalary" && { expectedMonthlySalary: event.target.value }),
+                                }))}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {activePreference.type === "REGULAR_EMPLOYMENT" && (
@@ -2191,6 +2654,35 @@ export default function WorkerProfile() {
                               >
                                 {type.label}
                               </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            aria-pressed={activePreference.workFromHome}
+                            onClick={() => updateEmploymentPreference("REGULAR_EMPLOYMENT", (preference) => ({ ...preference, workFromHome: !preference.workFromHome }))}
+                            className={`rounded-full border px-3 py-1.5 text-sm ${activePreference.workFromHome ? "border-white bg-white font-semibold text-black" : "border-neutral-700 text-neutral-400"}`}
+                          >Work from home</button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label>Working hours</Label>
+                        <div className="flex flex-wrap gap-2">
+                          {REGULAR_DUTY_HOUR_OPTIONS.map((option) => {
+                            const selected = activePreference.dutyHourOptions.includes(option.value);
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => updateEmploymentPreference("REGULAR_EMPLOYMENT", (preference) => ({
+                                  ...preference,
+                                  dutyHourOptions: selected
+                                    ? preference.dutyHourOptions.filter((value) => value !== option.value)
+                                    : [...preference.dutyHourOptions, option.value],
+                                }))}
+                                className={`rounded-full border px-3 py-1.5 text-sm ${selected ? "border-white bg-white font-semibold text-black" : "border-neutral-700 text-neutral-400"}`}
+                              >{option.label}</button>
                             );
                           })}
                         </div>
@@ -2232,7 +2724,7 @@ export default function WorkerProfile() {
                             </div>
                             <div className="space-y-1">
                               <Label>Monthly salary (₹)</Label>
-                              <Input type="number" min="1" step="1" value={rate.monthlySalary} onChange={(event) => updateRegularRate(index, { monthlySalary: event.target.value })} />
+                              <Input type="number" min="0" step="1" value={rate.monthlySalary} onChange={(event) => updateRegularRate(index, { monthlySalary: event.target.value })} />
                             </div>
                             <div className="space-y-1">
                               <Label>Rate type</Label>
@@ -2272,11 +2764,61 @@ export default function WorkerProfile() {
                         </div>
                       </div>
 
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div className="space-y-2">
+                          <Label>Service geography</Label>
+                          <select
+                            className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm"
+                            value={activePreference.geography ?? "LOCAL"}
+                            onChange={(event) => updateEmploymentPreference("GIG_WORK", (preference) => ({ ...preference, geography: event.target.value as EmploymentPreferenceDraft["geography"] }))}
+                          >
+                            <option value="LOCAL">Local</option>
+                            <option value="DOMESTIC">Domestic</option>
+                            <option value="INTERNATIONAL">International</option>
+                          </select>
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Availability</Label>
+                          <div className="flex flex-wrap gap-2">
+                            {GIG_AVAILABILITY_OPTIONS.map((option) => {
+                              const selected = activePreference.availabilityOptions.includes(option);
+                              return (
+                                <button
+                                  key={option}
+                                  type="button"
+                                  aria-pressed={selected}
+                                  onClick={() => updateEmploymentPreference("GIG_WORK", (preference) => ({
+                                    ...preference,
+                                    availabilityOptions: selected
+                                      ? preference.availabilityOptions.filter((value) => value !== option)
+                                      : [...preference.availabilityOptions, option],
+                                  }))}
+                                  className={`rounded-full border px-3 py-1.5 text-xs ${selected ? "border-white bg-white font-semibold text-black" : "border-neutral-700 text-neutral-400"}`}
+                                >{option.replace(/_/g, " ")}</button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Duration unit</Label>
+                          <select
+                            className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm"
+                            value={activePreference.durationUnit ?? "HOURS"}
+                            onChange={(event) => updateEmploymentPreference("GIG_WORK", (preference) => ({ ...preference, durationUnit: event.target.value as EmploymentPreferenceDraft["durationUnit"] }))}
+                          >
+                            <option value="HOURS">Hours</option>
+                            <option value="VISITS">Visits</option>
+                            <option value="SESSIONS">Sessions</option>
+                            <option value="DAYS">Days</option>
+                          </select>
+                        </div>
+                      </div>
+
                       {activePreference.gigRates.map((rate) => (
                         <div key={rate.id ?? rate.serviceType} className="grid grid-cols-1 gap-3 rounded-md border border-neutral-800 p-3 sm:grid-cols-4">
                           <div className="space-y-1">
                             <Label>{GIG_WORK_OPTIONS.find((option) => option.value === rate.serviceType)?.label ?? rate.serviceType}</Label>
-                            <Input type="number" min="0.01" step="0.01" value={rate.rate} placeholder="Rate amount" onChange={(event) => updateGigRate(rate.serviceType, { rate: event.target.value })} />
+                            <Input type="number" min="0" step="0.01" value={rate.rate} placeholder="Rate amount" onChange={(event) => updateGigRate(rate.serviceType, { rate: event.target.value })} />
                           </div>
                           <div className="space-y-1">
                             <Label>Rate unit</Label>
@@ -2328,10 +2870,6 @@ export default function WorkerProfile() {
                           </select>
                         </div>
                         <div className="space-y-1">
-                          <Label>Expected monthly salary (₹)</Label>
-                          <Input type="number" min="1" step="1" value={activePreference.expectedMonthlySalary} onChange={(event) => updateEmploymentPreference("LIVE_IN", (preference) => ({ ...preference, expectedMonthlySalary: event.target.value }))} />
-                        </div>
-                        <div className="space-y-1">
                           <Label>Joining date (optional)</Label>
                           <Input type="date" value={activePreference.joiningDate} onChange={(event) => updateEmploymentPreference("LIVE_IN", (preference) => ({ ...preference, joiningDate: event.target.value }))} />
                         </div>
@@ -2340,8 +2878,9 @@ export default function WorkerProfile() {
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                         {([
                           ["accommodationProvided", "Accommodation provided"],
-                          ["nightResponsibility", "Night responsibility"],
+                          ["nightResponsibility", "Night responsibility / assistance capability"],
                           ["outstationWilling", "Outstation duty willingness"],
+                          ["flexibleArrangements", "Flexible arrangements"],
                         ] as const).map(([field, label]) => (
                           <div key={field} className="space-y-2">
                             <Label>{label}</Label>
@@ -2366,15 +2905,29 @@ export default function WorkerProfile() {
                   )}
                 </div>
               )}
-            </Section>
+            </Section>}
 
             {/* ---------------------------------------------------------------- */}
             {/* Family                                                           */}
             {/* ---------------------------------------------------------------- */}
 
-            <Section title="Family & Emergency Contact">
+            {registrationStep === 2 && <Section title="Family & Alternate Contacts">
+
+              <p className="text-sm text-neutral-500">Add two different backup contact numbers so the team can reach your family if needed.</p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+                <div className="space-y-2">
+                  <Label htmlFor="alternateContactNumber1">Alternate contact 1</Label>
+                  <Input id="alternateContactNumber1" type="tel" placeholder="10-digit mobile or international number" {...register("alternateContactNumber1", { required: !existingProfile ? "First alternate contact is required" : false, validate: (value) => !value || /^(?:[6-9]\d{9}|\+?[1-9]\d{9,14})$/.test(value.replace(/[\s()-]/g, "")) || "Enter a valid mobile number" })} />
+                  {errors.alternateContactNumber1 && <p className="text-xs text-red-500">{errors.alternateContactNumber1.message}</p>}
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="alternateContactNumber2">Alternate contact 2</Label>
+                  <Input id="alternateContactNumber2" type="tel" placeholder="A different contact number" {...register("alternateContactNumber2", { required: !existingProfile ? "Second alternate contact is required" : false, validate: (value) => !value || /^(?:[6-9]\d{9}|\+?[1-9]\d{9,14})$/.test(value.replace(/[\s()-]/g, "")) || "Enter a valid mobile number" })} />
+                  {errors.alternateContactNumber2 && <p className="text-xs text-red-500">{errors.alternateContactNumber2.message}</p>}
+                </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="fatherName">
@@ -2431,13 +2984,13 @@ export default function WorkerProfile() {
 
               </div>
 
-            </Section>
+            </Section>}
 
             {/* ---------------------------------------------------------------- */}
             {/* Multiple Locations                                               */}
             {/* ---------------------------------------------------------------- */}
 
-            <Section title="Work Locations">
+            {registrationStep === 2 && <Section title="Work Locations">
 
               <div className="flex items-start justify-between gap-4">
 
@@ -2529,6 +3082,10 @@ export default function WorkerProfile() {
                                 <p className="text-sm text-neutral-500">
                                   {location.state}
                                 </p>
+                              )}
+
+                              {location.area && (
+                                <p className="text-xs text-neutral-500">{location.area}</p>
                               )}
 
                               {location.latitude != null && location.longitude != null && (
@@ -2655,6 +3212,15 @@ export default function WorkerProfile() {
                     </div>
 
                     <div className="space-y-2">
+                      <Label>Area (optional)</Label>
+                      <Input
+                        value={locationForm.area}
+                        onChange={(event) => setLocationForm((previous) => ({ ...previous, area: event.target.value }))}
+                        placeholder="e.g. Indiranagar"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
                       <Label>
                         Latitude
                       </Label>
@@ -2748,6 +3314,7 @@ export default function WorkerProfile() {
                         setLocationForm({
                           city: "",
                           state: "",
+                          area: "",
                           latitude: undefined,
                           longitude: undefined,
                         });
@@ -2761,22 +3328,45 @@ export default function WorkerProfile() {
                 </div>
               )}
 
-            </Section>
+            </Section>}
 
             {/* ---------------------------------------------------------------- */}
             {/* Save                                                              */}
             {/* ---------------------------------------------------------------- */}
 
-            <Button
-              type="submit"
-              className="w-full"
-              size="lg"
-              disabled={loading}
-            >
-              {loading
-                ? "Saving Profile…"
-                : "Save Profile"}
-            </Button>
+            <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={registrationStep === 0 || loading}
+                onClick={() => setRegistrationStep((step) => Math.max(0, step - 1))}
+              >Previous section</Button>
+              {registrationStep < registrationSteps.length - 1 ? (
+                <Button
+                  type="button"
+                  className="sm:ml-auto"
+                  onClick={() => {
+                    if (registrationStep === 0 && !selectedSkillIds.length) {
+                      toast.error("Select at least one skill before continuing.");
+                      return;
+                    }
+                    if (registrationStep === 1 && !employmentPreferences.length && !existingProfile?.employmentPreferences?.length) {
+                      toast.error("Choose at least one employment model before continuing.");
+                      return;
+                    }
+                    if (registrationStep === 2 && !existingProfile && !newProfileLocations.length) {
+                      toast.error("Add at least one work location before continuing.");
+                      return;
+                    }
+                    setRegistrationStep((step) => Math.min(registrationSteps.length - 1, step + 1));
+                  }}
+                >Continue</Button>
+              ) : (
+                <Button type="submit" className="sm:ml-auto" size="lg" disabled={loading}>
+                  {loading ? "Saving profile…" : existingProfile ? "Save profile" : "Create worker profile"}
+                </Button>
+              )}
+            </div>
 
           </form>
         )}

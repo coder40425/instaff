@@ -10,6 +10,7 @@ import type {
   CreateRequirementInput,
   UpdateRequirementInput,
 } from "./requirement.validation";
+import { createRequirementSchema } from "./requirement.validation";
 import { recordRequirementActivity } from "../audit/activity-log.service";
 
 const REGULAR_EMPLOYMENT_TYPES = new Set([
@@ -86,6 +87,7 @@ const assertBulkRequirement = (requirement: {
 const requirementInclude = {
   category: true,
   subCategory: true,
+  customer: { select: { id: true, name: true, phone: true } },
 
   candidates: {
     select: {
@@ -224,8 +226,8 @@ export const createRequirement = async (
       preferredWorkerProfileId: data.preferredWorkerProfileId,
     });
   } else {
-    if (data.requiredWorkerCount !== undefined && data.requiredWorkerCount !== 1) {
-      throw new Error(`${businessModel === "GIG_WORK" ? "Gig Work" : "Live-in 24 Hours"} requirements must request one worker`);
+    if (businessModel === "LIVE_IN_24_HOURS" && data.requiredWorkerCount !== undefined && data.requiredWorkerCount !== 1) {
+      throw new Error("Live-in 24 Hours requirements must request one worker");
     }
     if (data.assignmentMode === "BULK_WORKFORCE") {
       throw new Error("This requirement model cannot use bulk assignment");
@@ -287,17 +289,27 @@ export const createRequirement = async (
     data: {
       businessModel,
       createdById: userId,
+      customerId: actor.role === "CUSTOMER" ? userId : null,
 
       categoryId: data.categoryId,
       subCategoryId: data.subCategoryId,
 
       city: data.city,
       state: data.state,
+      area: data.area,
       address: data.address,
+      pinCode: data.pinCode,
+      customerWhatsAppNumber: data.customerWhatsAppNumber,
+      customerType: data.customerType,
 
       shiftTiming: businessModel === "LIVE_IN_24_HOURS" ? "LIVE_IN_24_HOURS" : data.shiftTiming,
       salaryBudget: data.salaryBudget,
+      minBudget: data.minBudget,
+      maxBudget: data.maxBudget,
       minExperience: data.minExperience ?? 0,
+      preferredWorkerGender: data.preferredWorkerGender,
+      minWorkerAge: data.minWorkerAge,
+      maxWorkerAge: data.maxWorkerAge,
 
       joiningDate: new Date(data.joiningDate),
       requiredWorkerCount: data.requiredWorkerCount ?? 1,
@@ -315,6 +327,8 @@ export const createRequirement = async (
 
       preferredWorkerProfileId:
         data.preferredWorkerProfileId ?? null,
+
+      details: data.details ? JSON.parse(JSON.stringify(data.details)) : undefined,
 
       // Prisma default is DRAFT.
       status: "DRAFT",
@@ -477,7 +491,7 @@ export const updateRequirement = async (
         : requirement.preferredWorkerProfileId,
     });
   } else {
-    if (requiredWorkerCount !== 1) throw new Error("Gig Work and Live-in 24 Hours requirements must request one worker");
+    if (requirement.businessModel === "LIVE_IN_24_HOURS" && requiredWorkerCount !== 1) throw new Error("Live-in 24 Hours requirements must request one worker");
     if (assignmentMode === "BULK_WORKFORCE") throw new Error("This requirement model cannot use bulk assignment");
     if (requirement.businessModel === "LIVE_IN_24_HOURS" && data.shiftTiming && data.shiftTiming !== "LIVE_IN_24_HOURS") {
       throw new Error("Live-in 24 Hours requirements must use the 24-hour shift");
@@ -559,6 +573,45 @@ export const updateRequirement = async (
         ? data.preferredWorkerProfileId
         : null;
 
+  const finalJoiningDate = data.joiningDate ?? requirement.joiningDate.toISOString().slice(0, 10);
+  const finalDetails = data.details !== undefined
+    ? data.details
+    : (requirement.details && typeof requirement.details === "object" && !Array.isArray(requirement.details)
+      ? requirement.details as Record<string, unknown>
+      : undefined);
+  const finalEmploymentTypes = data.employmentTypes ?? requirement.employmentTypes;
+  const final = createRequirementSchema.safeParse({
+    businessModel: requirement.businessModel,
+    categoryId,
+    subCategoryId,
+    city: data.city ?? requirement.city,
+    state: data.state ?? requirement.state ?? undefined,
+    area: data.area ?? requirement.area ?? undefined,
+    address: data.address ?? requirement.address ?? undefined,
+    pinCode: data.pinCode ?? requirement.pinCode ?? undefined,
+    customerWhatsAppNumber: data.customerWhatsAppNumber ?? requirement.customerWhatsAppNumber ?? undefined,
+    customerType: data.customerType ?? requirement.customerType ?? undefined,
+    shiftTiming: data.shiftTiming ?? requirement.shiftTiming ?? undefined,
+    salaryBudget: data.salaryBudget ?? requirement.salaryBudget ?? undefined,
+    minBudget: data.minBudget ?? requirement.minBudget ?? undefined,
+    maxBudget: data.maxBudget ?? requirement.maxBudget ?? undefined,
+    minExperience: data.minExperience ?? requirement.minExperience,
+    preferredWorkerGender: data.preferredWorkerGender ?? requirement.preferredWorkerGender ?? undefined,
+    minWorkerAge: data.minWorkerAge ?? requirement.minWorkerAge ?? undefined,
+    maxWorkerAge: data.maxWorkerAge ?? requirement.maxWorkerAge ?? undefined,
+    joiningDate: finalJoiningDate,
+    requiredWorkerCount,
+    employmentTypes: finalEmploymentTypes,
+    workMode: data.workMode ?? requirement.workMode ?? undefined,
+    workGeography: data.workGeography ?? requirement.workGeography ?? undefined,
+    preferredCountries: data.preferredCountries ?? requirement.preferredCountries,
+    assignmentMode,
+    backupPoolSize: data.backupPoolSize ?? requirement.backupPoolSize,
+    preferredWorkerProfileId: finalPreferredWorker ?? undefined,
+    details: finalDetails,
+  });
+  if (!final.success) throw new Error(final.error.issues.map((issue) => issue.message).join(", "));
+
   const updateData: any = {
     categoryId,
     subCategoryId,
@@ -571,9 +624,15 @@ export const updateRequirement = async (
       state: data.state,
     }),
 
+    ...(data.area !== undefined && { area: data.area }),
+
     ...(data.address !== undefined && {
       address: data.address,
     }),
+
+    ...(data.pinCode !== undefined && { pinCode: data.pinCode }),
+    ...(data.customerWhatsAppNumber !== undefined && { customerWhatsAppNumber: data.customerWhatsAppNumber }),
+    ...(data.customerType !== undefined && { customerType: data.customerType }),
 
     ...(data.shiftTiming !== undefined && {
       shiftTiming: data.shiftTiming,
@@ -583,9 +642,16 @@ export const updateRequirement = async (
       salaryBudget: data.salaryBudget,
     }),
 
+    ...(data.minBudget !== undefined && { minBudget: data.minBudget }),
+    ...(data.maxBudget !== undefined && { maxBudget: data.maxBudget }),
+
     ...(data.minExperience !== undefined && {
       minExperience: data.minExperience,
     }),
+
+    ...(data.preferredWorkerGender !== undefined && { preferredWorkerGender: data.preferredWorkerGender }),
+    ...(data.minWorkerAge !== undefined && { minWorkerAge: data.minWorkerAge }),
+    ...(data.maxWorkerAge !== undefined && { maxWorkerAge: data.maxWorkerAge }),
 
     ...(data.joiningDate !== undefined && {
       joiningDate: new Date(data.joiningDate),
@@ -619,6 +685,8 @@ export const updateRequirement = async (
 
     preferredWorkerProfileId:
       finalPreferredWorker,
+
+    ...(data.details !== undefined && { details: JSON.parse(JSON.stringify(data.details)) }),
   };
 
   return prisma.requirement.update({

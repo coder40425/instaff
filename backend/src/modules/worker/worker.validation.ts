@@ -41,12 +41,13 @@ export const workerEmploymentPreferenceTypeSchema = z.enum([
 
 const rateNegotiabilityEnum = z.enum(["FIXED", "NEGOTIABLE"]);
 const gigServiceTypeEnum = z.enum([
+  "ONE_TIME", "HOURLY", "SESSION", "HALF_DAY", "FULL_DAY", "DAILY",
+  "MULTIPLE_VISITS", "WEEKLY", "MONTHLY",
+  // Keep legacy values valid for stored profiles and older clients.
   "ONE_TIME_WORK",
   "VISIT_HOME_VISIT",
   "SESSION_WORK",
   "HOURLY_WORK",
-  "HALF_DAY",
-  "FULL_DAY",
   "DAILY_DUTY",
   "WEEKLY_MONTHLY_PACKAGE",
 ]);
@@ -59,7 +60,12 @@ const gigRateUnitEnum = z.enum([
   "PER_WEEK",
   "PER_MONTH",
 ]);
-const shiftPreferenceEnum = z.enum(["DAY", "EVENING", "NIGHT", "FLEXIBLE"]);
+const shiftPreferenceEnum = z.enum(["DAY", "EVENING", "NIGHT", "ROTATIONAL", "FLEXIBLE"]);
+const workModeEnum = z.enum(["ON_SITE", "REMOTE", "HYBRID"]);
+const workGeographyEnum = z.enum(["DOMESTIC", "INTERNATIONAL", "BOTH"]);
+const preferenceGeographyEnum = z.enum(["LOCAL", "DOMESTIC", "INTERNATIONAL", "BOTH"]);
+const experienceLevelEnum = z.enum(["FRESHER", "EXPERIENCED"]);
+const durationUnitEnum = z.enum(["HOURS", "VISITS", "SESSIONS", "DAYS"]);
 const foodPreferenceEnum = z.enum(["VEG", "NON_VEG", "BOTH"]);
 const weeklyOffEnum = z.enum([
   "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY", "FLEXIBLE",
@@ -68,17 +74,29 @@ const weeklyOffEnum = z.enum([
 const regularEmploymentRateSchema = z.object({
   id: z.string().optional(),
   dutyHours: z.number().min(1).max(24),
-  monthlySalary: z.number().positive().refine(Number.isFinite, "Monthly salary must be a finite amount"),
+  monthlySalary: z.number().min(0).refine(Number.isFinite, "Monthly salary must be a finite amount"),
   rateType: rateNegotiabilityEnum,
 });
 
 const gigWorkRateSchema = z.object({
   id: z.string().optional(),
   serviceType: gigServiceTypeEnum,
-  rate: z.number().positive().refine(Number.isFinite, "Rate must be a finite amount"),
+  rate: z.number().min(0).refine(Number.isFinite, "Rate must be a finite amount"),
   rateUnit: gigRateUnitEnum,
   durationNote: z.string().trim().max(200).optional(),
 });
+
+const preferenceDetailsSchema = z.object({
+  previousSalary: z.number().min(0).finite().optional(),
+  minimumExpectedSalary: z.number().min(0).finite().optional(),
+  expectedSalary: z.number().min(0).finite().optional(),
+  geography: preferenceGeographyEnum.optional(),
+  workMode: workModeEnum.optional(),
+  experienceLevel: experienceLevelEnum.optional(),
+  durationUnit: durationUnitEnum.optional(),
+  flexibleArrangements: z.boolean().optional(),
+  workFromHome: z.boolean().optional(),
+}).passthrough();
 
 export const workerEmploymentPreferenceSchema = z.object({
   type: workerEmploymentPreferenceTypeSchema,
@@ -87,6 +105,7 @@ export const workerEmploymentPreferenceSchema = z.object({
   selectedOptions: z.array(gigServiceTypeEnum).default([]),
   dutyHourOptions: z.array(z.string()).default([]),
   shiftPreferences: z.array(shiftPreferenceEnum).default([]),
+  availabilityOptions: z.array(z.string().trim().min(1).max(60)).default([]),
   regularRates: z.array(regularEmploymentRateSchema).default([]),
   gigRates: z.array(gigWorkRateSchema).default([]),
   foodPreference: foodPreferenceEnum.optional(),
@@ -94,11 +113,12 @@ export const workerEmploymentPreferenceSchema = z.object({
   weeklyOff: weeklyOffEnum.optional(),
   nightResponsibility: z.boolean().optional(),
   outstationWilling: z.boolean().optional(),
-  expectedMonthlySalary: z.number().positive().refine(Number.isFinite, "Expected monthly salary must be a finite amount").optional(),
+  expectedMonthlySalary: z.number().min(0).refine(Number.isFinite, "Expected monthly salary must be a finite amount").optional(),
   joiningDate: z.string().refine((value) => !Number.isNaN(Date.parse(value))).optional(),
+  details: preferenceDetailsSchema.optional(),
 }).superRefine((preference, ctx) => {
   if (preference.type === "REGULAR_EMPLOYMENT") {
-    if (preference.employmentTypes.length === 0) {
+    if (preference.employmentTypes.length === 0 && !preference.details?.workFromHome) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["employmentTypes"], message: "Select at least one regular employment arrangement" });
     }
     if (preference.regularRates.length === 0) {
@@ -110,6 +130,11 @@ export const workerEmploymentPreferenceSchema = z.object({
     }
     if (preference.gigRates.length > 0 || preference.selectedOptions.length > 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["type"], message: "Gig options belong to the Gig Work preference" });
+    }
+    if (new Set(preference.employmentTypes).size !== preference.employmentTypes.length ||
+      new Set(preference.dutyHourOptions).size !== preference.dutyHourOptions.length ||
+      new Set(preference.shiftPreferences).size !== preference.shiftPreferences.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["employmentTypes"], message: "Employment options cannot be duplicated" });
     }
   }
 
@@ -125,6 +150,10 @@ export const workerEmploymentPreferenceSchema = z.object({
     }
     if (preference.regularRates.length > 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["type"], message: "Regular rates belong to the Regular Employment preference" });
+    }
+    if (new Set(preference.selectedOptions).size !== preference.selectedOptions.length ||
+      new Set(preference.availabilityOptions).size !== preference.availabilityOptions.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["selectedOptions"], message: "Gig options and availability cannot be duplicated" });
     }
   }
 
@@ -147,11 +176,11 @@ export const workerEmploymentPreferenceSchema = z.object({
     if (preference.outstationWilling === undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["outstationWilling"], message: "Specify outstation duty willingness" });
     }
-    if (preference.expectedMonthlySalary === undefined) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["expectedMonthlySalary"], message: "Enter expected monthly Live-in salary" });
-    }
     if (preference.regularRates.length > 0 || preference.gigRates.length > 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["type"], message: "Rate rows belong to Regular Employment or Gig Work" });
+    }
+    if (new Set(preference.availabilityOptions).size !== preference.availabilityOptions.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["availabilityOptions"], message: "Live-in arrangements cannot be duplicated" });
     }
   }
 });
@@ -182,22 +211,13 @@ const withValidEmploymentPreferences = <T extends {
   }
 });
 
-const workModeEnum = z.enum([
-  "ON_SITE",
-  "REMOTE",
-]);
-
-const workGeographyEnum = z.enum([
-  "DOMESTIC",
-  "INTERNATIONAL",
-]);
-
 const normalizeLocationPart = (value: string | null | undefined) =>
   value?.trim().toLowerCase() ?? "";
 
 const workerLocationInputSchema = z.object({
   city: z.string().trim().min(2, "City is required"),
   state: z.string().trim().optional(),
+  area: z.string().trim().max(120).optional(),
   latitude: z.number().optional(),
   longitude: z.number().optional(),
   isPrimary: z.boolean().optional(),
@@ -226,11 +246,21 @@ const withUniqueWorkerLocations = <T extends { locations?: Array<{ city: string;
 
 const workerProfileFields = {
   // Documents
-  aadhaarNumber: z.string().length(12, "Aadhaar must be exactly 12 digits"),
+  aadhaarNumber: z.string().regex(/^\d{12}$/, "Aadhaar must be exactly 12 digits"),
   profilePhotoUrl: z.string().url().optional(),
 
   // Personal
   gender: genderEnum.optional(),
+  age: z.number().int().min(18).max(70).optional(),
+  professionalRole: z.string().trim().max(120).optional(),
+  experienceMonths: z.number().int().min(0).optional(),
+  alternateContactNumbers: z.array(
+    z.string().trim()
+      .refine((value) => /^(?:[6-9]\d{9}|\+?[1-9]\d{9,14})$/.test(value.replace(/[\s()-]/g, "")), "Enter a valid contact number")
+      .transform((value) => value.replace(/[\s()-]/g, "")),
+  ).length(2, "Enter two alternate contact numbers")
+    .refine((numbers) => new Set(numbers).size === numbers.length, "Alternate contact numbers must be different")
+    .optional(),
   dateOfBirth: z.string().optional(),
   height: z.number().positive().optional(),
   weight: z.number().positive().optional(),
@@ -239,13 +269,12 @@ const workerProfileFields = {
   maritalStatus: maritalStatusEnum.optional(),
 
   // Professional
-  skillIds: z
-    .array(z.string())
-    .min(1, "At least one skill is required"),
+  skillIds: z.array(z.string()).min(1, "At least one skill is required")
+    .refine((ids) => new Set(ids).size === ids.length, "Skills cannot be duplicated"),
 
-  experience: z.number().min(0),
+  experience: z.number().int().min(0),
 
-  expectedSalary: z.number().positive(),
+  expectedSalary: z.number().min(0).finite().optional(),
 
   employmentTypes: z.array(employmentTypeEnum).optional(),
 
