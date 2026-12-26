@@ -1,6 +1,13 @@
 import express from "express";
 import { authMiddleware } from "../../middleware/authMiddleware";
 import { authorizeRoles } from "../../middleware/roleMiddleware";
+import {
+  adminWorkerDocumentsHandler,
+  deleteWorkerDocumentHandler,
+  getWorkerDocumentHandler,
+  handleWorkerDocumentUpload,
+  workerDocumentLinkHandler,
+} from "./worker.documents.controller";
 
 import {
   createProfile,
@@ -29,8 +36,15 @@ const router = express.Router();
 // ── Public ────────────────────────────────────────────────────────────────────
 router.get("/categories", getCategories);
 
+router.get("/documents/admin/:workerProfileId", authMiddleware, authorizeRoles("ADMIN"), adminWorkerDocumentsHandler);
+router.get("/documents/:documentId/access", authMiddleware, authorizeRoles("WORKER", "ADMIN"), getWorkerDocumentHandler);
+
 // ── Worker-authenticated ──────────────────────────────────────────────────────
 router.use(authMiddleware, authorizeRoles("WORKER"));
+
+router.post("/documents", handleWorkerDocumentUpload);
+router.post("/documents/link", workerDocumentLinkHandler);
+router.delete("/documents/:documentId", deleteWorkerDocumentHandler);
 
 router.post("/profile", createProfile);
 router.get("/profile", getProfile);

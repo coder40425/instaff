@@ -60,28 +60,29 @@ model PlatformPaymentInfo {
 }
 
 model User {
-  id                  String               @id @default(cuid())
-  name                String
-  phone               String               @unique
-  email               String?              @unique
-  password            String
-  role                Role
-  createdAt           DateTime             @default(now())
-  isActive            Boolean              @default(true)
-  updatedAt           DateTime             @default(now()) @updatedAt
-  customerBookings    Booking[]            @relation("CustomerBookings")
-  workerBookings      Booking[]            @relation("WorkerBookings")
-  customerProfile     CustomerProfile?
-  employerProfile     EmployerProfile?
-  customerReviews     Review[]             @relation("CustomerReviews")
-  workerReviews       Review[]             @relation("WorkerReviews")
-  createdRequirements Requirement[]        @relation("CreatedRequirements")
-  workerProfile       WorkerProfile?
-  partnerProfile      PartnerProfile?
-  replacementRequests ReplacementRequest[] @relation("ReplacementRequester")
-  miniAdminProfile    MiniAdminProfile?    @relation("MiniAdminUser")
-  createdMiniAdmins   MiniAdminProfile[]   @relation("MiniAdminCreator")
-  activityLogs        ActivityLog[]        @relation("UserActivityLogs")
+  id                   String               @id @default(cuid())
+  name                 String
+  phone                String               @unique
+  email                String?              @unique
+  password             String
+  role                 Role
+  createdAt            DateTime             @default(now())
+  isActive             Boolean              @default(true)
+  updatedAt            DateTime             @default(now()) @updatedAt
+  customerBookings     Booking[]            @relation("CustomerBookings")
+  workerBookings       Booking[]            @relation("WorkerBookings")
+  customerProfile      CustomerProfile?
+  employerProfile      EmployerProfile?
+  customerReviews      Review[]             @relation("CustomerReviews")
+  workerReviews        Review[]             @relation("WorkerReviews")
+  createdRequirements  Requirement[]        @relation("CreatedRequirements")
+  workerProfile        WorkerProfile?
+  partnerProfile       PartnerProfile?
+  replacementRequests  ReplacementRequest[] @relation("ReplacementRequester")
+  miniAdminProfile     MiniAdminProfile?    @relation("MiniAdminUser")
+  createdMiniAdmins    MiniAdminProfile[]   @relation("MiniAdminCreator")
+  activityLogs         ActivityLog[]        @relation("UserActivityLogs")
+  customerRequirements Requirement[]        @relation("RequirementCustomer")
 }
 
 model CustomerProfile {
@@ -99,58 +100,63 @@ model CustomerProfile {
 }
 
 model WorkerProfile {
-  id                     String                       @id @default(cuid())
-  userId                 String                       @unique
-  aadhaarNumber          String                       @unique
-  experience             Int
-  expectedSalary         Float
-  employmentTypes        EmploymentType[]
-  workMode               WorkMode?
-  workGeography          WorkGeography?
-  preferredCountries     String[]
-  isAvailable            Boolean                      @default(true)
-  city                   String?
-  createdAt              DateTime                     @default(now())
-  gender                 Gender?
-  isSuspended            Boolean                      @default(false)
-  isVerified             Boolean                      @default(false)
-  latitude               Float?
-  longitude              Float?
-  rating                 Float                        @default(0)
-  rejectionReason        String?
-  state                  String?
-  suspensionReason       String?
-  totalReviews           Int                          @default(0)
-  updatedAt              DateTime                     @default(now()) @updatedAt
-  verifiedAt             DateTime?
-  verifiedBy             String?
-  aboutYourself          String?
-  availableTimings       String?
-  canRelocate            Boolean                      @default(false)
-  certifications         String?
-  dateOfBirth            DateTime?
-  education              EducationLevel?
-  emergencyContact       String?
-  emergencyContactNumber String?
-  fatherName             String?
-  height                 Float?
-  languagesKnown         String[]
-  maritalStatus          MaritalStatus?
-  motherName             String?
-  preferredWorkingRadius Int?
-  previousCompanies      String?
-  profilePhotoUrl        String?
-  weight                 Float?
-  user                   User                         @relation(fields: [userId], references: [id])
-  skills                 WorkerSkill[]
-  wallet                 WorkerWallet?
-  requirementCandidates  RequirementCandidate[]
-  locations              WorkerLocation[]
-  preferredRequirements  Requirement[]                @relation("PreferredRequirementWorker")
-  partnerId              String?
-  partner                PartnerProfile?              @relation("WorkerPartner", fields: [partnerId], references: [id])
-  employmentPreferences  WorkerEmploymentPreference[]
-  partnerInvitation      PartnerWorkerInvitation?
+  id                      String                       @id @default(cuid())
+  userId                  String                       @unique
+  aadhaarNumber           String                       @unique
+  experience              Int
+  expectedSalary          Float
+  employmentTypes         EmploymentType[]
+  workMode                WorkMode?
+  workGeography           WorkGeography?
+  preferredCountries      String[]
+  isAvailable             Boolean                      @default(true)
+  city                    String?
+  createdAt               DateTime                     @default(now())
+  gender                  Gender?
+  isSuspended             Boolean                      @default(false)
+  isVerified              Boolean                      @default(false)
+  latitude                Float?
+  longitude               Float?
+  rating                  Float                        @default(0)
+  rejectionReason         String?
+  state                   String?
+  suspensionReason        String?
+  totalReviews            Int                          @default(0)
+  updatedAt               DateTime                     @default(now()) @updatedAt
+  verifiedAt              DateTime?
+  verifiedBy              String?
+  aboutYourself           String?
+  availableTimings        String?
+  canRelocate             Boolean                      @default(false)
+  certifications          String?
+  dateOfBirth             DateTime?
+  education               EducationLevel?
+  emergencyContact        String?
+  emergencyContactNumber  String?
+  fatherName              String?
+  height                  Float?
+  languagesKnown          String[]
+  maritalStatus           MaritalStatus?
+  motherName              String?
+  preferredWorkingRadius  Int?
+  previousCompanies       String?
+  profilePhotoUrl         String?
+  weight                  Float?
+  user                    User                         @relation(fields: [userId], references: [id])
+  skills                  WorkerSkill[]
+  wallet                  WorkerWallet?
+  requirementCandidates   RequirementCandidate[]
+  locations               WorkerLocation[]
+  preferredRequirements   Requirement[]                @relation("PreferredRequirementWorker")
+  partnerId               String?
+  partner                 PartnerProfile?              @relation("WorkerPartner", fields: [partnerId], references: [id])
+  employmentPreferences   WorkerEmploymentPreference[]
+  partnerInvitation       PartnerWorkerInvitation?
+  age                     Int?
+  professionalRole        String?
+  experienceMonths        Int?
+  alternateContactNumbers String[]                     @default([])
+  documents               WorkerDocument[]
 
   @@index([partnerId])
 }
@@ -163,6 +169,7 @@ model WorkerLocation {
   state     String?
   latitude  Float?
   longitude Float?
+  area      String?
   isPrimary Boolean @default(false)
 
   createdAt DateTime @default(now())
@@ -528,8 +535,10 @@ model WorkerEmploymentPreference {
 
   workerProfile WorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
 
-  regularRates RegularEmploymentRate[]
-  gigRates     GigWorkRate[]
+  regularRates        RegularEmploymentRate[]
+  gigRates            GigWorkRate[]
+  availabilityOptions String[]                @default([])
+  details             Json?
 
   @@unique([workerProfileId, type])
   @@unique([workerProfileId, priority])
@@ -539,6 +548,22 @@ model WorkerEmploymentPreference {
 enum RateNegotiability {
   FIXED
   NEGOTIABLE
+}
+
+model WorkerDocument {
+  id              String   @id @default(cuid())
+  workerProfileId String
+  documentType    String
+  storageKey      String
+  fileName        String
+  mimeType        String?
+  fileSize        Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  workerProfile WorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([workerProfileId])
 }
 
 model RegularEmploymentRate {
@@ -699,11 +724,13 @@ enum EmploymentType {
 enum WorkMode {
   ON_SITE
   REMOTE
+  HYBRID
 }
 
 enum WorkGeography {
   DOMESTIC
   INTERNATIONAL
+  BOTH
 }
 
 enum RequirementStatus {
@@ -745,6 +772,7 @@ enum RequirementCandidateStatus {
 enum RequirementSource {
   NEARPASSWAY_CUSTOMER
   PARTNER_CLIENT
+  MINI_ADMIN
 }
 
 enum ReplacementRequestStatus {
@@ -806,6 +834,7 @@ model Requirement {
   id String @id @default(cuid())
 
   createdById String
+  customerId  String?
 
   categoryId    String
   subCategoryId String
@@ -813,10 +842,17 @@ model Requirement {
   city    String
   state   String?
   address String?
+  area    String?
+  pinCode String?
 
-  shiftTiming   String?
-  salaryBudget  Float?
-  minExperience Int     @default(0)
+  shiftTiming           String?
+  salaryBudget          Float?
+  minBudget             Float?
+  maxBudget             Float?
+  minExperience         Int     @default(0)
+  preferredWorkerGender Gender?
+  minWorkerAge          Int?
+  maxWorkerAge          Int?
 
   joiningDate         DateTime
   requiredWorkerCount Int      @default(1)
@@ -844,11 +880,15 @@ model Requirement {
   subCategory SubCategory @relation(fields: [subCategoryId], references: [id])
 
   preferredWorkerProfile WorkerProfile? @relation("PreferredRequirementWorker", fields: [preferredWorkerProfileId], references: [id])
+  customer               User?          @relation("RequirementCustomer", fields: [customerId], references: [id])
 
-  candidates          RequirementCandidate[]
-  replacementRequests ReplacementRequest[]
-  commissions         PartnerCommission[]
-  businessModel       BusinessModel          @default(REGULAR_EMPLOYMENT)
+  candidates             RequirementCandidate[]
+  replacementRequests    ReplacementRequest[]
+  commissions            PartnerCommission[]
+  businessModel          BusinessModel          @default(REGULAR_EMPLOYMENT)
+  customerWhatsAppNumber String?
+  customerType           String?
+  details                Json?
 
   @@index([createdById])
   @@index([categoryId])

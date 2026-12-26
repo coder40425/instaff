@@ -104,9 +104,9 @@ export type BusinessModel =
   | 'BULK_MANPOWER'
   | 'LIVE_IN_24_HOURS';
 
-export type WorkMode = 'ON_SITE' | 'REMOTE';
+export type WorkMode = 'ON_SITE' | 'REMOTE' | 'HYBRID';
 
-export type WorkGeography = 'DOMESTIC' | 'INTERNATIONAL';
+export type WorkGeography = 'DOMESTIC' | 'INTERNATIONAL' | 'BOTH';
 
 export type ShiftTiming = 'DAY' | 'NIGHT' | 'LIVE_IN_24_HOURS';
 
@@ -402,6 +402,12 @@ export interface WorkerProfile {
   // Documents
   aadhaarNumber: string;
   profilePhotoUrl?: string;
+  age?: number;
+  professionalRole?: string;
+  experienceMonths?: number;
+  alternateContactNumbers?: string[];
+  documents?: WorkerDocument[];
+  employmentPreferences?: WorkerEmploymentPreference[];
 
   // Personal
   gender?: Gender;
@@ -447,6 +453,38 @@ preferredCountries?: string[];
   suspensionReason?: string;
   rejectionReason?: string;
   verifiedAt?: string;
+}
+
+export interface WorkerDocument {
+  id: string;
+  documentType: 'AADHAAR' | 'PAN' | 'QUALIFICATION_CERTIFICATE' | 'RESUME' | 'PASSPORT_PHOTO' | 'FULL_PHOTO' | 'WORK_PHOTO' | 'WORK_VIDEO' | 'DIGILOCKER_REFERENCE' | 'OTHER';
+  fileName: string;
+  mimeType: string | null;
+  fileSize: number | null;
+  createdAt: string;
+  source: 'PRIVATE_UPLOAD' | 'EXTERNAL_LINK';
+  externalUrl?: string;
+  verificationStatus: 'UNVERIFIED';
+}
+
+export interface WorkerEmploymentPreference {
+  type: 'REGULAR_EMPLOYMENT' | 'GIG_WORK' | 'LIVE_IN';
+  priority: number;
+  employmentTypes: EmploymentType[];
+  selectedOptions: string[];
+  dutyHourOptions: string[];
+  shiftPreferences: string[];
+  availabilityOptions: string[];
+  regularRates: Array<{ id: string; dutyHours: number; monthlySalary: number; rateType: 'FIXED' | 'NEGOTIABLE' }>;
+  gigRates: Array<{ id: string; serviceType: string; rate: number; rateUnit: string; durationNote?: string | null }>;
+  foodPreference?: string | null;
+  accommodationProvided?: boolean | null;
+  weeklyOff?: string | null;
+  nightResponsibility?: boolean | null;
+  outstationWilling?: boolean | null;
+  expectedMonthlySalary?: number | null;
+  joiningDate?: string | null;
+  details?: Record<string, unknown> | null;
 }
 
 export interface PublicWorkerLocation {
@@ -639,7 +677,8 @@ export type RequirementStatus =
 
 export type RequirementSource =
   | 'NEARPASSWAY_CUSTOMER'
-  | 'PARTNER_CLIENT';
+  | 'PARTNER_CLIENT'
+  | 'MINI_ADMIN';
 
 export type RequirementCandidateStatus =
   | 'RECOMMENDED'
@@ -692,10 +731,19 @@ export interface CreateRequirementPayload {
   subCategoryId: string;
   city: string;
   state?: string;
+  area?: string;
   address?: string;
+  pinCode?: string;
+  customerWhatsAppNumber?: string;
+  customerType?: 'INDIVIDUAL' | 'BUSINESS';
   shiftTiming?: ShiftTiming;
   salaryBudget?: number;
+  minBudget?: number;
+  maxBudget?: number;
   minExperience?: number;
+  preferredWorkerGender?: Gender;
+  minWorkerAge?: number;
+  maxWorkerAge?: number;
   joiningDate: string;
   requiredWorkerCount?: number;
   employmentTypes?: EmploymentType[];
@@ -705,6 +753,44 @@ export interface CreateRequirementPayload {
   assignmentMode?: AssignmentMode;
   backupPoolSize?: number;
   preferredWorkerProfileId?: string;
+  details?: RequirementDetails;
+}
+
+export interface RequirementDetails {
+  jobRole?: string;
+  description?: string;
+  specialInstructions?: string;
+  dutyType?: 'FULL_TIME' | 'PART_TIME' | 'DAY' | 'NIGHT' | 'ROTATIONAL';
+  workingHours?: '3_4' | '4_6' | '8_10' | '10_12';
+  shiftPreferences?: Array<'DAY' | 'NIGHT' | 'ROTATIONAL' | 'FLEXIBLE'>;
+  requiredSkills?: string[];
+  qualification?: string;
+  foodProvided?: boolean;
+  accommodationProvided?: boolean;
+  transportProvided?: boolean;
+  joiningPreference?: 'IMMEDIATE' | 'SCHEDULED';
+  interviewInstructions?: string;
+  serviceType?: 'ONE_TIME' | 'HOURLY' | 'SESSION' | 'HALF_DAY' | 'FULL_DAY' | 'DAILY' | 'MULTIPLE_VISITS' | 'WEEKLY' | 'MONTHLY_PACKAGE';
+  scheduleEndDate?: string;
+  preferredTimeSlot?: string;
+  requiredUnits?: number;
+  paymentBasis?: 'PER_VISIT' | 'SESSION' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | 'PACKAGE';
+  equipmentRequirements?: string;
+  materialsRequirements?: string;
+  workerPreference?: string;
+  dutyCategory?: 'PATIENT_CARE' | 'GDA' | 'NURSE' | 'ELDER_CARE' | 'BABY_CARE' | 'JAPA_MAID' | 'COOK' | 'DOMESTIC_HELPER' | 'CARETAKER' | 'COUPLE_CARETAKER';
+  patientAge?: number;
+  patientGender?: Gender;
+  healthRequirements?: string;
+  careResponsibilities?: Array<'PERSONAL_CARE' | 'FEEDING' | 'BATHING' | 'MOBILITY_ASSISTANCE' | 'MONITORING' | 'BABY_CARE' | 'COOKING' | 'CLEANING'>;
+  separateRoom?: boolean;
+  sleepingArrangements?: string;
+  foodFacility?: boolean;
+  bathroomFacility?: boolean;
+  restPreference?: string;
+  weeklyOffPreference?: string;
+  reliefArrangements?: string;
+  nightAssistance?: boolean;
 }
 
 export type UpdateRequirementPayload =
@@ -834,17 +920,28 @@ export interface Requirement {
   id: string;
   businessModel: BusinessModel;
   createdById: string;
+  customerId?: string | null;
+  customerWhatsAppNumber?: string | null;
+  customerType?: 'INDIVIDUAL' | 'BUSINESS' | null;
+  customer?: { id: string; name: string; phone: string } | null;
 
   categoryId: string;
   subCategoryId: string;
 
   city: string;
   state?: string | null;
+  area?: string | null;
   address?: string | null;
+  pinCode?: string | null;
 
   shiftTiming?: ShiftTiming | null;
   salaryBudget?: number | null;
+  minBudget?: number | null;
+  maxBudget?: number | null;
   minExperience: number;
+  preferredWorkerGender?: Gender | null;
+  minWorkerAge?: number | null;
+  maxWorkerAge?: number | null;
 
   joiningDate: string;
   requiredWorkerCount: number;
@@ -857,6 +954,7 @@ export interface Requirement {
   assignmentMode: AssignmentMode;
   backupPoolSize: number;
   preferredWorkerProfileId?: string | null;
+  details?: RequirementDetails | null;
 
   status: RequirementStatus;
   source?: RequirementSource;

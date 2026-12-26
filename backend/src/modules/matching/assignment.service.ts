@@ -99,15 +99,17 @@ export const buildAssignmentPool = async (
     },
   });
   const remainingPrimaryPositions = Math.max(0, requirement.requiredWorkerCount - occupiedPositions);
+  const requiresMultiplePrimaries = requirement.assignmentMode === "BULK_WORKFORCE" ||
+    (requirement.businessModel === "GIG_WORK" && requirement.requiredWorkerCount > 1);
   if (remainingPrimaryPositions === 0) {
     throw new Error("All requested worker positions are already accepted or assigned");
   }
 
   const currentlyEligibleWorkers = await findMatchingWorkers(requirement);
   if (currentlyEligibleWorkers.length === 0) {
-    if (requirement.assignmentMode === "BULK_WORKFORCE") {
+    if (requiresMultiplePrimaries) {
       const requiredPoolSize = remainingPrimaryPositions + requirement.backupPoolSize;
-      throw new Error(`Insufficient candidates for this bulk requirement: 0 of ${requiredPoolSize} requested workers and backups are currently eligible.`);
+      throw new Error(`Insufficient candidates: 0 of ${requiredPoolSize} requested workers and backups are currently eligible.`);
     }
     throw new Error(await getRequirementMatchingExclusionSummary(requirement));
   }
@@ -138,19 +140,19 @@ export const buildAssignmentPool = async (
     });
 
   if (candidates.length === 0) {
-    if (requirement.assignmentMode === "BULK_WORKFORCE") {
+    if (requiresMultiplePrimaries) {
       const requiredPoolSize = remainingPrimaryPositions + requirement.backupPoolSize;
-      throw new Error(`The bulk assignment pool needs ${requiredPoolSize} eligible candidates (${remainingPrimaryPositions} remaining workers plus ${requirement.backupPoolSize} backups), but none are in the recommendation pool. Generate matches and try again.`);
+      throw new Error(`The assignment pool needs ${requiredPoolSize} eligible candidates (${remainingPrimaryPositions} remaining workers plus ${requirement.backupPoolSize} backups), but none are in the recommendation pool. Generate matches and try again.`);
     }
     throw new Error(
       "Workers currently meet the matching criteria, but none has an unassigned candidate in the recommendation pool. Run matching again to refresh candidates."
     );
   }
 
-  if (requirement.assignmentMode === "BULK_WORKFORCE") {
+  if (requiresMultiplePrimaries) {
     const requiredPoolSize = remainingPrimaryPositions + requirement.backupPoolSize;
     if (candidates.length < requiredPoolSize) {
-      throw new Error(`Insufficient candidates for this bulk requirement: ${candidates.length} of ${requiredPoolSize} requested workers and backups are available. Generate more matches or reduce the worker/backup counts before building the pool.`);
+      throw new Error(`Insufficient candidates for this requirement: ${candidates.length} of ${requiredPoolSize} requested workers and backups are available. Generate more matches or reduce the worker/backup counts before building the pool.`);
     }
   }
 
@@ -233,11 +235,10 @@ export const buildAssignmentPool = async (
     // Single-with-backup:
     // 1 PRIMARY + backupPoolSize BACKUP workers.
     //
-    // Bulk workforce:
-    // requiredWorkerCount PRIMARY workers +
-    // backupPoolSize BACKUP workers.
+    // Bulk workforce and multi-provider gig work use the requested number of
+    // PRIMARY workers plus the configured backup pool.
 
-    const primaryCount = requirement.assignmentMode === "BULK_WORKFORCE"
+    const primaryCount = requiresMultiplePrimaries
       ? remainingPrimaryPositions
       : Math.min(remainingPrimaryPositions, 1);
 

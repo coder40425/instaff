@@ -10,6 +10,10 @@ function mapProfileData(data: any, includeLegacyLocation = true) {
   return {
     ...(data.profilePhotoUrl        !== undefined && { profilePhotoUrl:        data.profilePhotoUrl }),
     ...(data.gender                 !== undefined && { gender:                 data.gender }),
+    ...(data.age                    !== undefined && { age:                    data.age }),
+    ...(data.professionalRole       !== undefined && { professionalRole:       data.professionalRole }),
+    ...(data.experienceMonths       !== undefined && { experienceMonths:       data.experienceMonths }),
+    ...(data.alternateContactNumbers !== undefined && { alternateContactNumbers: data.alternateContactNumbers }),
     ...(data.dateOfBirth            !== undefined && { dateOfBirth:            data.dateOfBirth ? new Date(data.dateOfBirth) : null }),
     ...(data.height                 !== undefined && { height:                 data.height }),
     ...(data.weight                 !== undefined && { weight:                 data.weight }),
@@ -46,6 +50,7 @@ const normalizeLocationPart = (value: string | null | undefined) =>
 type WorkerLocationInput = {
   city: string;
   state?: string;
+  area?: string;
   latitude?: number;
   longitude?: number;
   isPrimary?: boolean;
@@ -65,13 +70,14 @@ const normalizeWorkerLocationInputs = (
     const state = location.state?.trim() || null;
     if (!city) throw new Error("City is required");
 
-    const key = `${normalizeLocationPart(city)}\u0000${normalizeLocationPart(state)}`;
+    const key = `${normalizeLocationPart(city)}\u0000${normalizeLocationPart(state)}\u0000${normalizeLocationPart(location.area)}`;
     if (seen.has(key)) throw new Error("This worker location already exists");
     seen.add(key);
 
     return {
       city,
       state,
+      area: location.area?.trim() || null,
       latitude: location.latitude ?? null,
       longitude: location.longitude ?? null,
       isPrimary: location.isPrimary === true,
@@ -126,7 +132,8 @@ const addWorkerLocationsToProfile = async (
   for (const requested of requestedLocations) {
     const duplicate = existingLocations.some((location) =>
       normalizeLocationPart(location.city) === normalizeLocationPart(requested.city) &&
-      normalizeLocationPart(location.state) === normalizeLocationPart(requested.state)
+      normalizeLocationPart(location.state) === normalizeLocationPart(requested.state) &&
+      normalizeLocationPart(location.area) === normalizeLocationPart(requested.area)
     );
     if (duplicate) throw new Error("This worker location already exists");
   }
@@ -350,9 +357,12 @@ const preferencePersistenceData = (preference: any, priority: number) => ({
   dutyHourOptions: preference.type === "LIVE_IN"
     ? ["24_HOURS"]
     : preference.type === "REGULAR_EMPLOYMENT"
-      ? preference.regularRates.map((rate: { dutyHours: number }) => String(rate.dutyHours))
+      ? (preference.dutyHourOptions?.length
+        ? preference.dutyHourOptions
+        : preference.regularRates.map((rate: { dutyHours: number }) => String(rate.dutyHours)))
       : [],
   shiftPreferences: preference.type === "REGULAR_EMPLOYMENT" ? preference.shiftPreferences : [],
+  availabilityOptions: preference.availabilityOptions ?? [],
   foodPreference: preference.type === "LIVE_IN" ? preference.foodPreference : null,
   accommodationProvided: preference.type === "LIVE_IN" ? preference.accommodationProvided : null,
   weeklyOff: preference.type === "LIVE_IN" ? preference.weeklyOff : null,
@@ -362,6 +372,7 @@ const preferencePersistenceData = (preference: any, priority: number) => ({
   joiningDate: preference.type === "LIVE_IN" && preference.joiningDate
     ? new Date(preference.joiningDate)
     : null,
+  ...(preference.details !== undefined && { details: preference.details }),
 });
 
 /** Upsert supplied preferences, explicitly remove deselected types, and keep all other rows. */
@@ -502,7 +513,34 @@ const workerInclude = {
     orderBy: { priority: "asc" as const },
     include: employmentPreferenceInclude,
   },
+  documents: {
+    orderBy: { createdAt: "desc" as const },
+    select: {
+      id: true,
+      documentType: true,
+      storageKey: true,
+      fileName: true,
+      mimeType: true,
+      fileSize: true,
+      createdAt: true,
+    },
+  },
 } as const;
+
+const workerProfileResponse = (profile: any) => {
+  if (!profile) return profile;
+  return {
+    ...profile,
+    documents: (profile.documents ?? []).map(({ storageKey, ...document }: any) => ({
+      ...document,
+      source: typeof storageKey === "string" && storageKey.startsWith("external:") ? "EXTERNAL_LINK" : "PRIVATE_UPLOAD",
+      ...(typeof storageKey === "string" && storageKey.startsWith("external:")
+        ? { externalUrl: storageKey.slice("external:".length) }
+        : {}),
+      verificationStatus: "UNVERIFIED",
+    })),
+  };
+};
 
 // ── Profile functions ─────────────────────────────────────────────────────────
 
@@ -531,7 +569,7 @@ export const createWorkerProfile = async (userId: string, data: any) => {
     (preference: any) => preference.type === "REGULAR_EMPLOYMENT",
   );
 
-  return prisma.$transaction(async (tx) => {
+  const profile = await prisma.$transaction(async (tx) => {
     const invitedUser = await tx.user.findUnique({
       where: { id: userId },
       select: { phone: true, email: true },
@@ -604,12 +642,13 @@ export const createWorkerProfile = async (userId: string, data: any) => {
 
     return tx.workerProfile.findUnique({ where: { id: profile.id }, include: workerInclude });
   });
+  return workerProfileResponse(profile);
 };
 
 export const getWorkerProfile = async (userId: string) => {
   const profile = await prisma.workerProfile.findUnique({ where: { userId }, include: workerInclude });
   if (!profile) throw new Error("Worker profile not found");
-  return profile;
+  return workerProfileResponse(profile);
 };
 
 export const getWorkerLocations = async (
@@ -648,6 +687,7 @@ export const addWorkerLocation = async (
   data: {
     city: string;
     state?: string;
+    area?: string;
     latitude?: number;
     longitude?: number;
     isPrimary?: boolean;
@@ -655,6 +695,7 @@ export const addWorkerLocation = async (
 ) => {
   const city = data.city.trim();
   const state = data.state?.trim() || null;
+  const area = data.area?.trim() || null;
   if (!city) throw new Error("City is required");
 
   return prisma.$transaction(async (tx) => {
@@ -673,13 +714,15 @@ export const addWorkerLocation = async (
     let existingLocations = await tx.workerLocation.findMany({
       where: { workerProfileId: profile.id },
     });
-    const matchesRequestedLocation = (location: { city: string; state: string | null }) =>
+    const matchesRequestedLocation = (location: { city: string; state: string | null; area?: string | null }) =>
       normalizeLocationPart(location.city) === normalizeLocationPart(city) &&
-      normalizeLocationPart(location.state) === normalizeLocationPart(state);
+      normalizeLocationPart(location.state) === normalizeLocationPart(state) &&
+      normalizeLocationPart(location.area) === normalizeLocationPart(area);
     const alreadyExists = existingLocations.some(matchesRequestedLocation) ||
       (existingLocations.length === 0 && profile.city !== null && matchesRequestedLocation({
         city: profile.city,
         state: profile.state,
+          area: null,
       }));
     if (alreadyExists) throw new Error("This worker location already exists");
 
@@ -705,6 +748,7 @@ export const addWorkerLocation = async (
         workerProfileId: profile.id,
         city,
         state,
+        area,
         latitude: data.latitude,
         longitude: data.longitude,
         isPrimary: shouldBePrimary,
@@ -864,7 +908,7 @@ export const updateWorkerProfile = async (userId: string, data: any) => {
     });
   }
 
-  return prisma.workerProfile.findUnique({ where: { userId }, include: workerInclude });
+  return workerProfileResponse(await prisma.workerProfile.findUnique({ where: { userId }, include: workerInclude }));
 };
 
 export const updateAvailability = async (userId: string, isAvailable: boolean) => {

@@ -3,4 +3,5 @@ dist
 .env
 .prisma
 generated
+storage/
 

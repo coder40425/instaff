@@ -43,7 +43,7 @@ function RequirementCard({ requirement }: { requirement: Requirement }) {
               .filter(Boolean).join(' · ')}
           </p>
           <p className="text-xs text-neutral-500">
-            Created {new Date(requirement.createdAt).toLocaleDateString()}
+            ID {requirement.id} · Created {new Date(requirement.createdAt).toLocaleDateString()}
             {' · '}{requirement.requiredWorkerCount} worker{requirement.requiredWorkerCount === 1 ? '' : 's'}
           </p>
         </div>
