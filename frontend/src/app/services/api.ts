@@ -668,7 +668,8 @@ export type WorkerEmploymentPreferenceType = "REGULAR_EMPLOYMENT" | "GIG_WORK" |
 
 export type WorkerDocumentType =
   | "AADHAAR" | "PAN" | "QUALIFICATION_CERTIFICATE" | "RESUME" | "PASSPORT_PHOTO"
-  | "FULL_PHOTO" | "WORK_PHOTO" | "WORK_VIDEO" | "DIGILOCKER_REFERENCE" | "OTHER";
+  | "FULL_PHOTO" | "WORK_PHOTO" | "WORK_VIDEO" | "OTHER" | "IDENTITY_DOCUMENT"
+| "POLICE_VERIFICATION_CERTIFICATE";
 
 export type WorkerDocument = {
   id: string;

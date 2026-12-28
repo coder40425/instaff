@@ -3,10 +3,25 @@ import prisma from "../../config/prisma";
 import { createStorageKey, localWorkerStorage } from "./worker.storage";
 
 const EXTERNAL_PREFIX = "external:";
-const SENSITIVE_DOCUMENT_TYPES = new Set(["AADHAAR", "PAN"]);
+const SENSITIVE_DOCUMENT_TYPES = new Set([
+  "AADHAAR",
+  "PAN",
+  "IDENTITY_DOCUMENT",
+  "POLICE_VERIFICATION_CERTIFICATE",
+]);
+
 const DOCUMENT_TYPES = new Set([
-  "AADHAAR", "PAN", "QUALIFICATION_CERTIFICATE", "RESUME", "PASSPORT_PHOTO",
-  "FULL_PHOTO", "WORK_PHOTO", "WORK_VIDEO", "DIGILOCKER_REFERENCE", "OTHER",
+  "AADHAAR",
+  "PAN",
+  "IDENTITY_DOCUMENT",
+  "POLICE_VERIFICATION_CERTIFICATE",
+  "QUALIFICATION_CERTIFICATE",
+  "RESUME",
+  "PASSPORT_PHOTO",
+  "FULL_PHOTO",
+  "WORK_PHOTO",
+  "WORK_VIDEO",
+  "OTHER",
 ]);
 
 const FILE_TYPES: Record<string, { mime: string; extension: string }[]> = {
@@ -176,7 +191,11 @@ export const saveWorkerDocumentLink = async (
   input: { documentType: string; url: string; fileName: string; replaceDocumentId?: string },
 ) => {
   const documentType = validateDocumentType(input.documentType);
-  if (SENSITIVE_DOCUMENT_TYPES.has(documentType)) throw new Error("Aadhaar and PAN evidence must be uploaded privately. External links cannot be used as identity evidence.");
+ if (SENSITIVE_DOCUMENT_TYPES.has(documentType)) {
+  throw new Error(
+    "Identity and police verification documents must be uploaded privately. External links cannot be used as verification evidence."
+  );
+}
   const url = validateExternalUrl(input.url.trim());
   const fileName = input.fileName.trim();
   if (fileName.length < 2 || fileName.length > 160) throw new Error("Enter a link title between 2 and 160 characters");

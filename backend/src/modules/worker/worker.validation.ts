@@ -96,6 +96,9 @@ const preferenceDetailsSchema = z.object({
   durationUnit: durationUnitEnum.optional(),
   flexibleArrangements: z.boolean().optional(),
   workFromHome: z.boolean().optional(),
+
+  // Live-in monthly off arrangement
+  monthlyOffDays: z.number().int().min(1).max(4).optional(),
 }).passthrough();
 
 export const workerEmploymentPreferenceSchema = z.object({
@@ -163,12 +166,6 @@ export const workerEmploymentPreferenceSchema = z.object({
     }
     if (!preference.foodPreference) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["foodPreference"], message: "Choose a food preference" });
-    }
-    if (preference.accommodationProvided === undefined) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["accommodationProvided"], message: "Specify whether accommodation is provided" });
-    }
-    if (!preference.weeklyOff) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["weeklyOff"], message: "Choose a weekly off preference" });
     }
     if (preference.nightResponsibility === undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["nightResponsibility"], message: "Specify night responsibility" });
@@ -246,7 +243,13 @@ const withUniqueWorkerLocations = <T extends { locations?: Array<{ city: string;
 
 const workerProfileFields = {
   // Documents
-  aadhaarNumber: z.string().regex(/^\d{12}$/, "Aadhaar must be exactly 12 digits"),
+  aadhaarNumber: z.preprocess(
+  (value) => value === "" || value === null ? undefined : value,
+  z.string()
+    .trim()
+    .regex(/^\d{12}$/, "Aadhaar must be exactly 12 digits")
+    .optional(),
+),
   profilePhotoUrl: z.string().url().optional(),
 
   // Personal
@@ -255,12 +258,21 @@ const workerProfileFields = {
   professionalRole: z.string().trim().max(120).optional(),
   experienceMonths: z.number().int().min(0).optional(),
   alternateContactNumbers: z.array(
-    z.string().trim()
-      .refine((value) => /^(?:[6-9]\d{9}|\+?[1-9]\d{9,14})$/.test(value.replace(/[\s()-]/g, "")), "Enter a valid contact number")
-      .transform((value) => value.replace(/[\s()-]/g, "")),
-  ).length(2, "Enter two alternate contact numbers")
-    .refine((numbers) => new Set(numbers).size === numbers.length, "Alternate contact numbers must be different")
-    .optional(),
+  z.string().trim()
+    .refine(
+      (value) => /^(?:[6-9]\d{9}|\+?[1-9]\d{9,14})$/.test(
+        value.replace(/[\s()-]/g, "")
+      ),
+      "Enter a valid contact number"
+    )
+    .transform((value) => value.replace(/[\s()-]/g, "")),
+)
+  .max(2, "You can add a maximum of two alternate contacts")
+  .refine(
+    (numbers) => new Set(numbers).size === numbers.length,
+    "Alternate contact numbers must be different"
+  )
+  .optional(),
   dateOfBirth: z.string().optional(),
   height: z.number().positive().optional(),
   weight: z.number().positive().optional(),

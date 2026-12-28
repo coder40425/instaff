@@ -36,7 +36,9 @@ function mapProfileData(data: any, includeLegacyLocation = true) {
     ...(includeLegacyLocation && data.state !== undefined && { state: data.state?.trim() || null }),
     ...(includeLegacyLocation && data.latitude !== undefined && { latitude: data.latitude }),
     ...(includeLegacyLocation && data.longitude !== undefined && { longitude: data.longitude }),
-    ...(data.aadhaarNumber          !== undefined && { aadhaarNumber:          data.aadhaarNumber }),
+   ...(data.aadhaarNumber !== undefined && {
+  aadhaarNumber: data.aadhaarNumber?.trim() || null,
+}),
         ...(data.employmentTypes        !== undefined && { employmentTypes:        data.employmentTypes }),
     ...(data.workMode               !== undefined && { workMode:               data.workMode }),
     ...(data.workGeography          !== undefined && { workGeography:          data.workGeography }),
@@ -548,7 +550,6 @@ export const createWorkerProfile = async (userId: string, data: any) => {
   const existingProfile = await prisma.workerProfile.findUnique({ where: { userId } });
   if (existingProfile) throw new Error("Worker profile already exists");
   if (data.city !== undefined && !data.city.trim()) throw new Error("City is required");
-  if (!data.aadhaarNumber) throw new Error("Aadhaar number is required");
   if (!data.skillIds || data.skillIds.length === 0) throw new Error("At least one skill is required");
 
   const locations = normalizeWorkerLocationInputs(
@@ -594,7 +595,7 @@ export const createWorkerProfile = async (userId: string, data: any) => {
       data: {
         userId,
         ...(acceptedInvitation ? { partnerId: acceptedInvitation.partnerProfileId } : {}),
-        aadhaarNumber: data.aadhaarNumber as string,
+        aadhaarNumber: data.aadhaarNumber?.trim() || null,
         experience: data.experience ?? 0,
         expectedSalary: data.expectedSalary ?? 0,
         employmentTypes: data.employmentTypes ?? regularPreference?.employmentTypes ?? [],

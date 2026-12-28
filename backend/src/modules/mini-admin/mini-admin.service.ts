@@ -348,7 +348,7 @@ const presentMiniAdminWorker = (
     city: hasTerritorialProfileLocation ? worker.city : null,
     state: hasTerritorialProfileLocation ? worker.state : null,
     locations: worker.locations.filter((location) => territories.some((territory) => territory.city === location.city && territory.state === location.state)),
-    aadhaarLastFour: aadhaarNumber.slice(-4),
+    aadhaarLastFour: aadhaarNumber ? aadhaarNumber.slice(-4) : null,
   };
 };
 
