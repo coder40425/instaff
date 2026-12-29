@@ -400,7 +400,7 @@ export interface WorkerProfile {
   skills: WorkerSkill[];
 
   // Documents
-  aadhaarNumber: string;
+  aadhaarNumber?: string | null;
   profilePhotoUrl?: string;
   age?: number;
   professionalRole?: string;
@@ -457,7 +457,18 @@ preferredCountries?: string[];
 
 export interface WorkerDocument {
   id: string;
-  documentType: 'AADHAAR' | 'PAN' | 'QUALIFICATION_CERTIFICATE' | 'RESUME' | 'PASSPORT_PHOTO' | 'FULL_PHOTO' | 'WORK_PHOTO' | 'WORK_VIDEO' | 'DIGILOCKER_REFERENCE' | 'OTHER';
+  documentType:
+  | "AADHAAR"
+  | "PAN"
+  | "IDENTITY_DOCUMENT"
+  | "POLICE_VERIFICATION_CERTIFICATE"
+  | "QUALIFICATION_CERTIFICATE"
+  | "RESUME"
+  | "PASSPORT_PHOTO"
+  | "FULL_PHOTO"
+  | "WORK_PHOTO"
+  | "WORK_VIDEO"
+  | "OTHER";
   fileName: string;
   mimeType: string | null;
   fileSize: number | null;
