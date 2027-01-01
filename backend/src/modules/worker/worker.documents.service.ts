@@ -5,6 +5,8 @@ import { createStorageKey, localWorkerStorage } from "./worker.storage";
 const EXTERNAL_PREFIX = "external:";
 const SENSITIVE_DOCUMENT_TYPES = new Set([
   "AADHAAR",
+  "AADHAAR_FRONT",
+  "AADHAAR_BACK",
   "PAN",
   "IDENTITY_DOCUMENT",
   "POLICE_VERIFICATION_CERTIFICATE",
@@ -12,6 +14,8 @@ const SENSITIVE_DOCUMENT_TYPES = new Set([
 
 const DOCUMENT_TYPES = new Set([
   "AADHAAR",
+  "AADHAAR_FRONT",
+  "AADHAAR_BACK",
   "PAN",
   "IDENTITY_DOCUMENT",
   "POLICE_VERIFICATION_CERTIFICATE",

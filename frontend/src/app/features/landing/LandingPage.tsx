@@ -8,6 +8,7 @@ import { Badge } from '../../components/ui/badge';
 import { Briefcase, Star, Users, CheckCircle, Shield, Search, X, ArrowRight } from 'lucide-react';
 import { categoryService } from '../../services/api';
 import type { Category } from '../../types';
+import { getCategoryIcon } from '../../lib/categoryIcons';
 
 const stats = [
   { label: 'Verified Workers', value: '10,000+', icon: Users },
@@ -207,14 +208,16 @@ export default function LandingPage() {
                         <div className="px-4 py-4 text-sm text-neutral-500 text-center">Loading services…</div>
                       ) : categoriesQuery.isError ? (
                         <div className="px-4 py-4 text-sm text-red-600 text-center">Unable to load services. Please try again.</div>
-                      ) : filtered.length > 0 ? filtered.map(service => (
+ ) : filtered.length > 0 ? filtered.map(service => {
+                        const ServiceIcon = getCategoryIcon(service.name || service.categoryName);
+                        return (
                         <button
                           key={service.key}
                           className="w-full flex items-center gap-3 px-4 py-3 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors text-left group"
                           onClick={() => handleServiceClick(service.name)}
                         >
                           <div className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center shrink-0 group-hover:bg-black dark:group-hover:bg-white transition-colors">
-                            <Briefcase className="w-4 h-4 text-neutral-500 dark:text-neutral-300 group-hover:text-white dark:group-hover:text-black transition-colors" />
+                            <ServiceIcon className="w-4 h-4 text-neutral-600 dark:text-neutral-300 group-hover:text-white dark:group-hover:text-black transition-colors" />
                           </div>
                           <div>
                             <p className="text-sm font-semibold text-black dark:text-white">{service.name}</p>
@@ -223,7 +226,7 @@ export default function LandingPage() {
                             </p>
                           </div>
                         </button>
-                      )) : (
+                      )}) : (
                         <div className="px-4 py-4 text-sm text-neutral-500 text-center">No services found</div>
                       )}
                     </div>
@@ -292,21 +295,29 @@ export default function LandingPage() {
             <p className="py-8 text-center text-sm text-neutral-500">No categories are available right now.</p>
           ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-            {categories.map((category) => (
-              <div
-                key={category.id}
-                className="group cursor-pointer bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 text-center space-y-3 hover:border-neutral-400 dark:hover:border-neutral-500 hover:shadow-md transition-all duration-200"
-                onClick={() => handleServiceClick(category.name)}
-              >
-                <div className="w-12 h-12 mx-auto rounded-xl bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center group-hover:bg-black dark:group-hover:bg-white transition-colors duration-200">
-                  <Briefcase className="w-5 h-5 text-neutral-500 dark:text-neutral-300 group-hover:text-white dark:group-hover:text-black transition-colors duration-200" />
+            {categories.map((category) => {
+              const CategoryIcon = getCategoryIcon(category.name);
+              return (
+                <div
+                  key={category.id}
+                  className="group cursor-pointer bg-white dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 text-center space-y-3 hover:border-neutral-400 dark:hover:border-neutral-500 hover:shadow-md transition-all duration-200"
+                  onClick={() => handleServiceClick(category.name)}
+                >
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-200/70 dark:border-neutral-700/70 flex items-center justify-center group-hover:bg-black dark:group-hover:bg-white transition-all duration-200 group-hover:scale-105">
+                    <CategoryIcon className="w-6 h-6 stroke-[1.75] text-neutral-700 dark:text-neutral-200 group-hover:text-white dark:group-hover:text-black transition-colors duration-200" />
+                  </div>
+                  <p className="font-semibold text-sm text-black dark:text-white">
+                    {category.name}
+                  </p>
+                  <Badge
+                    variant="secondary"
+                    className="text-xs bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border-0 font-medium"
+                  >
+                    Available
+                  </Badge>
                 </div>
-                <p className="font-semibold text-sm text-black dark:text-white">{category.name}</p>
-                <Badge variant="secondary" className="text-xs bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 border-0 font-medium">
-                  Available
-                </Badge>
-              </div>
-            ))}
+              );
+            })}
           </div>
           )}
         </div>

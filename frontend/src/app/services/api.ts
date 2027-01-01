@@ -443,6 +443,9 @@ export const workerService = {
     form.append('documentType', documentType);
     if (replaceDocumentId) form.append('replaceDocumentId', replaceDocumentId);
     const response = await api.post('/worker/documents', form, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
       onUploadProgress: (event) => {
         if (event.total) onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100)));
       },

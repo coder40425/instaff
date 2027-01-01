@@ -124,9 +124,6 @@ export const workerEmploymentPreferenceSchema = z.object({
     if (preference.employmentTypes.length === 0 && !preference.details?.workFromHome) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["employmentTypes"], message: "Select at least one regular employment arrangement" });
     }
-    if (preference.regularRates.length === 0) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["regularRates"], message: "Add at least one monthly rate" });
-    }
     const hours = preference.regularRates.map((rate) => rate.dutyHours);
     if (new Set(hours).size !== hours.length) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["regularRates"], message: "Duty hours must be unique" });
